@@ -16,6 +16,8 @@ const LONGITUDE = '-1.3861193'
 const RANGE_KM = '100'
 const FILTERS = 'prerelease,league_cup,league_challenge,tcg'
 
+const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 function capitalizar(texto) {
   if (!texto) return ''
   const minusculas = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y'])
@@ -97,10 +99,13 @@ async function sincronizarEventos() {
       '--disable-blink-features=AutomationControlled',
       '--no-sandbox',
       '--disable-dev-shm-usage',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
     ],
   })
 
-  // Obtenemos el User-Agent nativo del binario y quitamos "HeadlessChrome"
   const tempContext = await browser.newContext()
   const tempPage = await tempContext.newPage()
   const nativeUa = await tempPage.evaluate(() => navigator.userAgent)
@@ -124,35 +129,33 @@ async function sincronizarEventos() {
 
   const page = await context.newPage()
   let payloadEventos = null
-  let estadoApi = null
+  const peticionesDetectadas = []
 
   try {
-    const promesaRespuesta = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error('Timeout esperando DataActionGetEventList (60s)'))
-      }, 60000)
+    page.on('response', async (res) => {
+      const url = res.url()
+      if (url.includes('screenservices')) {
+        const nombreAccion = url.split('/').pop()?.split('?')[0] || url
+        peticionesDetectadas.push(`${nombreAccion} (${res.status()})`)
+      }
 
-      page.on('response', async (res) => {
-        if (
-          res.url().includes('DataActionGetEventList') &&
-          res.request().method() === 'POST'
-        ) {
-          estadoApi = res.status()
-          if (estadoApi === 200) {
-            try {
-              const json = await res.json()
-              clearTimeout(timer)
-              resolve(json)
-            } catch (e) {
-              clearTimeout(timer)
-              reject(new Error(`Error leyendo JSON de eventos: ${e.message}`))
+      if (
+        url.includes('DataActionGetEventList') &&
+        res.request().method() === 'POST' &&
+        res.status() === 200
+      ) {
+        try {
+          const json = await res.json()
+          const listaActual = json?.data?.EventList?.List
+          if (Array.isArray(listaActual)) {
+            if (!payloadEventos || listaActual.length > 0) {
+              payloadEventos = json
             }
-          } else {
-            clearTimeout(timer)
-            reject(new Error(`DataActionGetEventList devolvió HTTP ${estadoApi}`))
           }
+        } catch (e) {
+          console.warn('Error leyendo JSON parcial de eventos:', e.message)
         }
-      })
+      }
     })
 
     const navResponse = await page.goto(urlBuscador, {
@@ -161,14 +164,37 @@ async function sincronizarEventos() {
     })
     console.log(`Página cargada con HTTP ${navResponse?.status() ?? 'desconocido'}`)
 
-    payloadEventos = await promesaRespuesta
-  } catch (err) {
-    const titulo = await page.title().catch(() => 'sin título')
-    const extracto = await page
-      .evaluate(() => document.body?.innerText?.slice(0, 250)?.replace(/\s+/g, ' ') || '')
-      .catch(() => '')
-    console.error(`Diagnóstico de página -> Título: "${titulo}" | Texto: "${extracto}"`)
-    throw err
+    // Esperamos hasta 8 segundos por si arranca solo
+    for (let i = 0; i < 8 && !payloadEventos; i++) {
+      await esperar(1000)
+    }
+
+    // Si aún no ha pedido los eventos, aceptamos cookies y pulsamos "Buscar eventos"
+    if (!payloadEventos) {
+      const btnCookies = page.locator('#onetrust-accept-btn-handler')
+      if (await btnCookies.isVisible().catch(() => false)) {
+        await btnCookies.click().catch(() => {})
+        console.log('Banner de cookies aceptado.')
+        await esperar(1500)
+      }
+
+      const btnBuscar = page.locator('button:has-text("Buscar eventos")').first()
+      if (await btnBuscar.isVisible().catch(() => false)) {
+        await btnBuscar.click({ force: true }).catch(() => {})
+        console.log('Botón "Buscar eventos" pulsado manualmente.')
+      }
+    }
+
+    // Esperamos hasta 45 segundos más a que llegue DataActionGetEventList
+    for (let i = 0; i < 45 && !payloadEventos; i++) {
+      await esperar(1000)
+    }
+
+    if (!payloadEventos) {
+      throw new Error(
+        `No se recibió DataActionGetEventList. Peticiones vistas: ${peticionesDetectadas.join(', ') || 'ninguna'}`
+      )
+    }
   } finally {
     await browser.close()
   }
