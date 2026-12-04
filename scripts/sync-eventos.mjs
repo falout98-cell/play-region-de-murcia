@@ -11,7 +11,6 @@ if (!supabaseUrl || !supabaseSecretKey) {
 
 const supabase = createClient(supabaseUrl, supabaseSecretKey)
 
-// Tus coordenadas y filtros exactos (radio 100 km desde Albudeite)
 const LATITUDE = '38.02789320000001'
 const LONGITUDE = '-1.3861193'
 const RANGE_KM = '100'
@@ -31,7 +30,6 @@ function capitalizar(texto) {
     .trim()
 }
 
-// Extrae el municipio tanto de "30009 MURCIA, SPAIN" como de "SAN VICENTE DEL RASPEIG, VC 03690, ES"
 function extraerMunicipio(fullAddress) {
   if (!fullAddress) return 'Región de Murcia'
   const partes = fullAddress
@@ -42,13 +40,11 @@ function extraerMunicipio(fullAddress) {
   for (let i = 0; i < partes.length; i++) {
     const segmento = partes[i]
 
-    // Formato "30009 MURCIA" o "03610 PETRER"
     const matchCpAntes = segmento.match(/^\d{5}\s+(.+)$/)
     if (matchCpAntes) {
       return capitalizar(matchCpAntes[1])
     }
 
-    // Formato "VC 03690" (el municipio va justo en el segmento anterior)
     if (/^[A-Z]{1,3}\s+\d{5}$/.test(segmento) && i > 0) {
       return capitalizar(partes[i - 1])
     }
@@ -95,28 +91,84 @@ async function sincronizarEventos() {
 
   console.log(`Abriendo Event Locator para fecha ${hoy}...`)
 
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+    ],
+  })
+
+  // Obtenemos el User-Agent nativo del binario y quitamos "HeadlessChrome"
+  const tempContext = await browser.newContext()
+  const tempPage = await tempContext.newPage()
+  const nativeUa = await tempPage.evaluate(() => navigator.userAgent)
+  await tempContext.close()
+
+  const cleanUa = nativeUa.replace('HeadlessChrome', 'Chrome')
+
   const context = await browser.newContext({
     locale: 'es-ES',
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    timezoneId: 'Europe/Madrid',
+    viewport: { width: 1366, height: 768 },
+    userAgent: cleanUa,
+    extraHTTPHeaders: {
+      'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+    },
   })
-  const page = await context.newPage()
 
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined })
+  })
+
+  const page = await context.newPage()
   let payloadEventos = null
+  let estadoApi = null
 
   try {
-    const promesaRespuesta = page.waitForResponse(
-      (res) =>
-        res.url().includes('DataActionGetEventList') &&
-        res.request().method() === 'POST' &&
-        res.status() === 200,
-      { timeout: 45000 }
-    )
+    const promesaRespuesta = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error('Timeout esperando DataActionGetEventList (60s)'))
+      }, 60000)
 
-    await page.goto(urlBuscador, { waitUntil: 'domcontentloaded', timeout: 45000 })
-    const respuesta = await promesaRespuesta
-    payloadEventos = await respuesta.json()
+      page.on('response', async (res) => {
+        if (
+          res.url().includes('DataActionGetEventList') &&
+          res.request().method() === 'POST'
+        ) {
+          estadoApi = res.status()
+          if (estadoApi === 200) {
+            try {
+              const json = await res.json()
+              clearTimeout(timer)
+              resolve(json)
+            } catch (e) {
+              clearTimeout(timer)
+              reject(new Error(`Error leyendo JSON de eventos: ${e.message}`))
+            }
+          } else {
+            clearTimeout(timer)
+            reject(new Error(`DataActionGetEventList devolvió HTTP ${estadoApi}`))
+          }
+        }
+      })
+    })
+
+    const navResponse = await page.goto(urlBuscador, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000,
+    })
+    console.log(`Página cargada con HTTP ${navResponse?.status() ?? 'desconocido'}`)
+
+    payloadEventos = await promesaRespuesta
+  } catch (err) {
+    const titulo = await page.title().catch(() => 'sin título')
+    const extracto = await page
+      .evaluate(() => document.body?.innerText?.slice(0, 250)?.replace(/\s+/g, ' ') || '')
+      .catch(() => '')
+    console.error(`Diagnóstico de página -> Título: "${titulo}" | Texto: "${extracto}"`)
+    throw err
   } finally {
     await browser.close()
   }
@@ -130,7 +182,6 @@ async function sincronizarEventos() {
     const ev = item.Events
     if (!ev || !ev.Guid || !ev.Start_date) continue
 
-    // Start_date viene en hora local del evento con formato YYYY-MM-DDTHH:mm:ssZ
     const fecha = ev.Start_date.slice(0, 10)
     const hora = ev.Start_date.length >= 16 ? ev.Start_date.slice(11, 16) : null
 
