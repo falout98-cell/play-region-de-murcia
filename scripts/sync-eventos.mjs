@@ -99,10 +99,6 @@ async function sincronizarEventos() {
       '--disable-blink-features=AutomationControlled',
       '--no-sandbox',
       '--disable-dev-shm-usage',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
     ],
   })
 
@@ -129,16 +125,22 @@ async function sincronizarEventos() {
 
   const page = await context.newPage()
   let payloadEventos = null
-  const peticionesDetectadas = []
+  const erroresPagina = []
+
+  page.on('pageerror', (err) => {
+    erroresPagina.push(err.message)
+  })
+
+  page.on('requestfailed', (req) => {
+    const url = req.url()
+    if (url.includes('pokemon.com') || url.includes('googleapis.com')) {
+      erroresPagina.push(`FAIL ${url.split('?')[0]} (${req.failure()?.errorText || 'error'})`)
+    }
+  })
 
   try {
     page.on('response', async (res) => {
       const url = res.url()
-      if (url.includes('screenservices')) {
-        const nombreAccion = url.split('/').pop()?.split('?')[0] || url
-        peticionesDetectadas.push(`${nombreAccion} (${res.status()})`)
-      }
-
       if (
         url.includes('DataActionGetEventList') &&
         res.request().method() === 'POST' &&
@@ -159,53 +161,66 @@ async function sincronizarEventos() {
     })
 
     const navResponse = await page.goto(urlBuscador, {
-      waitUntil: 'domcontentloaded',
+      waitUntil: 'networkidle',
       timeout: 60000,
     })
     console.log(`Página cargada con HTTP ${navResponse?.status() ?? 'desconocido'}`)
 
-    // Esperamos hasta 6 segundos a que aparezca el banner de cookies o arranque la búsqueda
     const btnCookies = page.locator('#onetrust-accept-btn-handler')
-    await btnCookies.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
-
     if (await btnCookies.isVisible().catch(() => false)) {
       await btnCookies.click().catch(() => {})
-      console.log('Banner de cookies aceptado. Recargando con consentimiento activo...')
-      await esperar(1200)
-
-      // Recargamos la URL para que Google Maps y OutSystems arranquen sin bloqueo de cookies
+      console.log('Banner de cookies aceptado. Recargando...')
+      await esperar(1500)
       await page.goto(urlBuscador, {
-        waitUntil: 'domcontentloaded',
+        waitUntil: 'networkidle',
         timeout: 60000,
       })
     }
 
-    // Esperamos hasta 12 segundos a que se dispare DataActionGetEventList tras cargar el mapa
+    // Esperamos hasta 12 segundos a que arranque automáticamente
     for (let i = 0; i < 12 && !payloadEventos; i++) {
       await esperar(1000)
     }
 
-    // Respaldo: si aún no ha disparado, pulsamos cualquier elemento clicable "Buscar eventos"
+    // Respaldo: introducimos la ubicación en el buscador y lanzamos la búsqueda
     if (!payloadEventos) {
+      const inputUbicacion = page.locator('input[type="text"], input[type="search"]').first()
+      if (await inputUbicacion.isVisible().catch(() => false)) {
+        await inputUbicacion.click()
+        await inputUbicacion.fill('30190 Albudeite, Spain')
+        await esperar(2000)
+
+        const sugerencia = page.locator('.pac-item').first()
+        if (await sugerencia.isVisible().catch(() => false)) {
+          await sugerencia.click()
+          console.log('Sugerencia de ubicación seleccionada.')
+        } else {
+          await page.keyboard.press('ArrowDown')
+          await page.keyboard.press('Enter')
+          console.log('Tecla Enter enviada al buscador de ubicación.')
+        }
+        await esperar(1500)
+      }
+
       const btnBuscar = page
-        .locator('button, a, [role="button"], input[type="button"], input[type="submit"]')
+        .locator('button, [role="button"]')
         .filter({ hasText: /buscar eventos/i })
         .first()
 
       if (await btnBuscar.isVisible().catch(() => false)) {
         await btnBuscar.click({ force: true }).catch(() => {})
-        console.log('Botón "Buscar eventos" pulsado manualmente.')
+        console.log('Botón "Buscar eventos" pulsado.')
       }
     }
 
-    // Esperamos hasta 35 segundos más a que llegue DataActionGetEventList
-    for (let i = 0; i < 35 && !payloadEventos; i++) {
+    // Esperamos hasta 30 segundos más a que responda DataActionGetEventList
+    for (let i = 0; i < 30 && !payloadEventos; i++) {
       await esperar(1000)
     }
 
     if (!payloadEventos) {
       throw new Error(
-        `No se recibió DataActionGetEventList. Peticiones vistas: ${peticionesDetectadas.join(', ') || 'ninguna'}`
+        `No se recibió DataActionGetEventList. Errores detectados: ${erroresPagina.slice(0, 5).join(' | ') || 'ninguno'}`
       )
     }
   } finally {
