@@ -1,0 +1,267 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import { Search, Trophy, Users, Shield, ChevronLeft, ChevronRight, Info } from 'lucide-react'
+import type { Jugador } from '@/types/database'
+
+const TEMPORADAS = ['25/26', '26/27']
+
+export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[] }) {
+  const [temporadaIdx, setTemporadaIdx] = useState(1) // '26/27' por defecto
+  const [busqueda, setBusqueda] = useState('')
+  const [equipoFiltro, setEquipoFiltro] = useState<string | null>(null)
+
+  const temporadaActual = TEMPORADAS[temporadaIdx]
+
+  const jugadoresTemporada = useMemo(() => {
+    const filtradosTemp = jugadores.filter(
+      (j) => !j.temporada || j.temporada === temporadaActual
+    )
+    return filtradosTemp.sort((a, b) => {
+      if (b.cp_oficiales !== a.cp_oficiales) return b.cp_oficiales - a.cp_oficiales
+      return b.puntos_regionales - a.puntos_regionales
+    })
+  }, [jugadores, temporadaActual])
+
+  // Agrupación automática de Ranking de Equipos
+  const rankingEquipos = useMemo(() => {
+    const mapa: Record<string, { nombre: string; miembros: number; cpTotal: number }> = {}
+    for (const j of jugadoresTemporada) {
+      if (!j.equipo || !j.equipo.trim()) continue
+      const eq = j.equipo.trim()
+      if (!mapa[eq]) {
+        mapa[eq] = { nombre: eq, miembros: 0, cpTotal: 0 }
+      }
+      mapa[eq].miembros += 1
+      mapa[eq].cpTotal += j.cp_oficiales
+    }
+    return Object.values(mapa).sort((a, b) => b.cpTotal - a.cpTotal)
+  }, [jugadoresTemporada])
+
+  const jugadoresVisibles = useMemo(() => {
+    return jugadoresTemporada.filter((j) => {
+      if (equipoFiltro && j.equipo !== equipoFiltro) return false
+      const q = busqueda.toLowerCase().trim()
+      if (!q) return true
+      return (
+        j.nombre.toLowerCase().includes(q) ||
+        j.player_id.toLowerCase().includes(q) ||
+        (j.municipio && j.municipio.toLowerCase().includes(q)) ||
+        (j.equipo && j.equipo.toLowerCase().includes(q))
+      )
+    })
+  }, [jugadoresTemporada, busqueda, equipoFiltro])
+
+  return (
+    <div className="space-y-6">
+      {/* Cabecera Región + Selector de Temporada */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <div className="flex items-center gap-4">
+          <span className="border-b-2 border-amber-400 pb-1 text-sm font-extrabold text-white">
+            Región de Murcia
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Temporada
+          </span>
+          <div className="inline-flex items-center rounded-xl border border-slate-800 bg-[#0F1522] p-1">
+            <button
+              onClick={() => setTemporadaIdx((i) => Math.max(0, i - 1))}
+              disabled={temporadaIdx === 0}
+              className="rounded-lg p-1 text-slate-400 hover:text-white disabled:opacity-30"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-2.5 text-xs font-extrabold text-white">
+              {temporadaActual}
+            </span>
+            <button
+              onClick={() => setTemporadaIdx((i) => Math.min(TEMPORADAS.length - 1, i + 1))}
+              disabled={temporadaIdx === TEMPORADAS.length - 1}
+              className="rounded-lg p-1 text-slate-400 hover:text-white disabled:opacity-30"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Aviso informativo superior */}
+      <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
+        <Info className="h-4 w-4 shrink-0 text-amber-400" />
+        <span>
+          El municipio representa dónde juega habitualmente el jugador en la Región de Murcia, y no su lugar de origen.
+        </span>
+      </div>
+
+      {/* RANKING DE EQUIPOS */}
+      {rankingEquipos.length > 0 && (
+        <section className="rounded-2xl border border-slate-800/90 bg-[#0F1522] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-300">
+              <Trophy className="h-4 w-4 text-amber-400" />
+              <span>Ranking de Equipos</span>
+            </div>
+            {equipoFiltro && (
+              <button
+                onClick={() => setEquipoFiltro(null)}
+                className="text-xs font-semibold text-amber-400 hover:text-amber-300"
+              >
+                Quitar filtro ({equipoFiltro})
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {rankingEquipos.map((eq, idx) => {
+              const pos = idx + 1
+              const seleccionado = equipoFiltro === eq.nombre
+              const badgeColor =
+                pos === 1
+                  ? 'bg-amber-400 text-slate-950'
+                  : pos === 2
+                  ? 'bg-red-600 text-white'
+                  : pos === 3
+                  ? 'bg-amber-700 text-white'
+                  : 'bg-slate-800 text-slate-300'
+
+              return (
+                <button
+                  key={eq.nombre}
+                  onClick={() => setEquipoFiltro(seleccionado ? null : eq.nombre)}
+                  className={`relative flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                    seleccionado
+                      ? 'border-amber-400 bg-red-950/40'
+                      : 'border-slate-800 bg-[#131B2E] hover:border-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded text-[10px] font-black ${badgeColor}`}
+                  >
+                    {pos}
+                  </span>
+
+                  <div className="ml-4 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-800/60 bg-gradient-to-br from-red-900/70 to-slate-900 text-sm font-black text-amber-400">
+                    {eq.nombre.slice(0, 2).toUpperCase()}
+                  </div>
+
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-white">{eq.nombre}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {eq.miembros} {eq.miembros === 1 ? 'jugador' : 'jugadores'}
+                    </p>
+                    <p className="mt-0.5 text-xs font-extrabold text-amber-400">
+                      {eq.cpTotal} CP
+                    </p>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Buscador + Contador de jugadores */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <input
+            type="text"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar jugador, equipo o municipio..."
+            className="w-full rounded-xl border border-slate-800 bg-[#0F1522] py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-amber-500/50 focus:outline-none"
+          />
+        </div>
+
+        <div className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0F1522] px-4 py-2.5 text-xs font-bold text-slate-300">
+          <Users className="h-4 w-4 text-amber-400" />
+          <span>{jugadoresVisibles.length} jugadores</span>
+        </div>
+      </div>
+
+      {/* LISTA DE JUGADORES ESTILO PLAYGALICIA */}
+      <div className="space-y-2">
+        {jugadoresVisibles.length > 0 ? (
+          jugadoresVisibles.map((jugador) => {
+            const posReal = jugadoresTemporada.findIndex((x) => x.id === jugador.id) + 1
+            const rankStyle =
+              posReal === 1
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : posReal === 2
+                ? 'border-slate-400/40 bg-slate-400/15 text-slate-200'
+                : posReal === 3
+                ? 'border-orange-500/40 bg-orange-500/15 text-orange-300'
+                : 'border-slate-800 bg-slate-900 text-slate-400'
+
+            return (
+              <div
+                key={jugador.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 hover:border-red-900/60 transition-colors"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-extrabold ${rankStyle}`}
+                  >
+                    {posReal}
+                  </span>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-bold text-white sm:text-base">
+                        {jugador.nombre}
+                      </p>
+                      {jugador.municipio && (
+                        <span className="hidden sm:inline-block rounded bg-slate-800/90 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                          {jugador.municipio}
+                        </span>
+                      )}
+                    </div>
+                    {jugador.municipio && (
+                      <p className="text-[11px] text-slate-500 sm:hidden">{jugador.municipio}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 shrink-0">
+                  {jugador.equipo && (
+                    <span className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/50 px-2.5 py-1 text-xs font-bold text-red-300">
+                      <Shield className="h-3.5 w-3.5 text-amber-400" />
+                      {jugador.equipo}
+                    </span>
+                  )}
+
+                  <div className="text-right">
+                    <div className="flex items-baseline justify-end gap-2">
+                      <span className="text-lg font-black text-white">
+                        {jugador.cp_oficiales}
+                        <span className="ml-0.5 text-[10px] font-bold text-slate-400">CP</span>
+                      </span>
+                      {jugador.puntos_regionales > 0 && (
+                        <span className="text-xs font-semibold text-slate-400">
+                          {jugador.puntos_regionales}
+                          <span className="ml-0.5 text-[10px] text-slate-500">PP</span>
+                        </span>
+                      )}
+                    </div>
+                    {jugador.ultimo_cambio_cp > 0 && (
+                      <span className="block text-[11px] font-bold text-emerald-400">
+                        +{jugador.ultimo_cambio_cp}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })
+        ) : (
+          <div className="rounded-2xl border border-slate-800 bg-[#0F1522]/60 py-12 text-center text-sm text-slate-400">
+            No hay jugadores registrados todavía en esta temporada.
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

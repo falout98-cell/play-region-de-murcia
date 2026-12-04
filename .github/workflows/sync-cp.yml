@@ -1,0 +1,30 @@
+name: Sincronización Diaria de CP
+
+on:
+  schedule:
+    # Todos los días a las 07:30 UTC (08:30 / 09:30 hora peninsular)
+    - cron: '30 7 * * *'
+  # Permite ejecutarlo manualmente desde GitHub -> Actions cuando quieras probarlo
+  workflow_dispatch:
+
+jobs:
+  actualizar-cp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Actualizar Championship Points
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/sync-cp.mjs
