@@ -254,21 +254,21 @@ export default function AdminPanel() {
         todosJugadores?.forEach((j) => idPorPlayerId.set(j.player_id, j.id))
 
         const filasResultados = tdfPreview.jugadores
-          .map((j) => {
-            const uuid = idPorPlayerId.get(j.player_id)
-            if (!uuid) return null
-            return {
-              torneo_id: torneoCreado.id,
-              jugador_id: uuid,
-              posicion: j.posicion,
-              division: j.division,
-              victorias: j.victorias,
-              derrotas: j.derrotas,
-              empates: j.empates,
-              puntos_match: j.victorias * 3 + j.empates,
-            }
-          })
-          .filter(Boolean)
+        .map((j) => {
+          const uuid = idPorPlayerId.get(j.player_id)
+          if (!uuid) return null
+          return {
+            torneo_id: torneoCreado.id,
+            jugador_id: uuid,
+            posicion: j.posicion,
+            division: j.division,
+            victorias: j.victorias,
+            derrotas: j.derrotas,
+            empates: j.empates,
+            puntos_match: j.victorias * 3 + j.empates,
+          }
+        })
+        .filter((fila): fila is NonNullable<typeof fila> => fila !== null)
 
         if (filasResultados.length > 0) {
           await supabase
