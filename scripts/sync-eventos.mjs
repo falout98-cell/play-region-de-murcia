@@ -164,29 +164,42 @@ async function sincronizarEventos() {
     })
     console.log(`Página cargada con HTTP ${navResponse?.status() ?? 'desconocido'}`)
 
-    // Esperamos hasta 8 segundos por si arranca solo
-    for (let i = 0; i < 8 && !payloadEventos; i++) {
+    // Esperamos hasta 6 segundos a que aparezca el banner de cookies o arranque la búsqueda
+    const btnCookies = page.locator('#onetrust-accept-btn-handler')
+    await btnCookies.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
+
+    if (await btnCookies.isVisible().catch(() => false)) {
+      await btnCookies.click().catch(() => {})
+      console.log('Banner de cookies aceptado. Recargando con consentimiento activo...')
+      await esperar(1200)
+
+      // Recargamos la URL para que Google Maps y OutSystems arranquen sin bloqueo de cookies
+      await page.goto(urlBuscador, {
+        waitUntil: 'domcontentloaded',
+        timeout: 60000,
+      })
+    }
+
+    // Esperamos hasta 12 segundos a que se dispare DataActionGetEventList tras cargar el mapa
+    for (let i = 0; i < 12 && !payloadEventos; i++) {
       await esperar(1000)
     }
 
-    // Si aún no ha pedido los eventos, aceptamos cookies y pulsamos "Buscar eventos"
+    // Respaldo: si aún no ha disparado, pulsamos cualquier elemento clicable "Buscar eventos"
     if (!payloadEventos) {
-      const btnCookies = page.locator('#onetrust-accept-btn-handler')
-      if (await btnCookies.isVisible().catch(() => false)) {
-        await btnCookies.click().catch(() => {})
-        console.log('Banner de cookies aceptado.')
-        await esperar(1500)
-      }
+      const btnBuscar = page
+        .locator('button, a, [role="button"], input[type="button"], input[type="submit"]')
+        .filter({ hasText: /buscar eventos/i })
+        .first()
 
-      const btnBuscar = page.locator('button:has-text("Buscar eventos")').first()
       if (await btnBuscar.isVisible().catch(() => false)) {
         await btnBuscar.click({ force: true }).catch(() => {})
         console.log('Botón "Buscar eventos" pulsado manualmente.')
       }
     }
 
-    // Esperamos hasta 45 segundos más a que llegue DataActionGetEventList
-    for (let i = 0; i < 45 && !payloadEventos; i++) {
+    // Esperamos hasta 35 segundos más a que llegue DataActionGetEventList
+    for (let i = 0; i < 35 && !payloadEventos; i++) {
       await esperar(1000)
     }
 
