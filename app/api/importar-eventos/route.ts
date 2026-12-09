@@ -114,6 +114,7 @@ export async function POST(req: Request) {
 
     const supabase = createClient(supabaseUrl, supabaseSecretKey)
     let guardados = 0
+    let primerError: string | null = null
 
     for (const item of lista) {
       const ev = item?.Events
@@ -150,7 +151,18 @@ export async function POST(req: Request) {
         .from('eventos_calendario')
         .upsert(registro, { onConflict: 'pokemon_event_id' })
 
-      if (!error) guardados += 1
+      if (error) {
+        if (!primerError) primerError = error.message
+      } else {
+        guardados += 1
+      }
+    }
+
+    if (guardados === 0 && primerError) {
+      return NextResponse.json(
+        { error: `Supabase rechazó el guardado: ${primerError}` },
+        { status: 400 }
+      )
     }
 
     await supabase.from('estado_sincronizacion').upsert({
