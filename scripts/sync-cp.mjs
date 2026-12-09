@@ -22,11 +22,11 @@ const TEMPORADA_ACTIVA = '26/27'
 
 const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// Elimina tildes, espacios duplicados y pasa a minúsculas para cruzar nombres con exactitud
+// Elimina etiquetas de país como (ESP), tildes, espacios duplicados y pasa a minúsculas
 function normalizarNombre(nombre) {
   if (!nombre) return ''
-  return 
-  .replace(/\s*\([A-Z]{2,3}\)\s*$/i, '')
+  return nombre
+    .replace(/\s*\([A-Z]{2,3}\)\s*$/i, '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -76,7 +76,6 @@ async function descargarRankingEspanaMasters() {
       const clave = normalizarNombre(fila.display_name)
       if (!clave) continue
 
-      // Como viene ordenado de mayor a menor CP, conservamos la primera coincidencia
       if (!mapaJugadores.has(clave)) {
         mapaJugadores.set(clave, {
           display_name: fila.display_name,
