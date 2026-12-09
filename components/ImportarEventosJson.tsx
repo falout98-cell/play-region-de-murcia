@@ -49,7 +49,7 @@ export default function ImportarEventosJson() {
           </p>
         </div>
         <a
-          href="https://events.pokemon.com/EventLocator/?locale=es-419&range=100&iskm=true&latitude=38.02789320000001&longitude=-1.3861193&filters=prerelease,league_cup,league_challenge,tcg"
+          href="https://events.pokemon.com/EventLocator/?locale=es-419&range=100&iskm=true&latitude=37.83&longitude=-0.88&filters=prerelease,league_cup,league_challenge,tcg"
           target="_blank"
           rel="noopener noreferrer"
           className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"

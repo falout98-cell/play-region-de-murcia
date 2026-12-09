@@ -2,10 +2,20 @@ import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@supabase/supabase-js'
 
-const LATITUDE = '38.02789320000001'
-const LONGITUDE = '-1.3861193'
+const LATITUDE = '37.83'
+const LONGITUDE = '-0.88'
 const RANGE_KM = '100'
 const FILTERS = 'prerelease,league_cup,league_challenge,tcg'
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders })
+}
 
 function capitalizar(texto: string) {
   if (!texto) return ''
@@ -77,29 +87,15 @@ export async function POST(req: Request) {
     if (!supabaseUrl || !supabaseSecretKey) {
       return NextResponse.json(
         { error: 'Falta SUPABASE_SERVICE_ROLE_KEY en las variables de entorno.' },
-        { status: 500 }
+        { status: 500, headers: corsHeaders }
       )
     }
 
     const body = await req.json()
-    const rawJson = typeof body?.rawJson === 'string' ? body.rawJson.trim() : ''
-
-    if (!rawJson) {
-      return NextResponse.json(
-        { error: 'Pega primero el contenido JSON de DataActionGetEventList.' },
-        { status: 400 }
-      )
-    }
-
-    let parsed: any
-    try {
-      parsed = JSON.parse(rawJson)
-    } catch {
-      return NextResponse.json(
-        { error: 'El texto pegado no es un JSON válido. Asegúrate de copiar toda la respuesta.' },
-        { status: 400 }
-      )
-    }
+    const parsed =
+      typeof body?.rawJson === 'string'
+        ? JSON.parse(body.rawJson.trim())
+        : body?.payload
 
     const lista = Array.isArray(parsed)
       ? parsed
@@ -107,8 +103,8 @@ export async function POST(req: Request) {
 
     if (!Array.isArray(lista) || lista.length === 0) {
       return NextResponse.json(
-        { error: 'No se encontraron eventos dentro del JSON pegado.' },
-        { status: 400 }
+        { error: 'No se encontraron eventos dentro de los datos recibidos.' },
+        { status: 400, headers: corsHeaders }
       )
     }
 
@@ -161,7 +157,7 @@ export async function POST(req: Request) {
     if (guardados === 0 && primerError) {
       return NextResponse.json(
         { error: `Supabase rechazó el guardado: ${primerError}` },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       )
     }
 
@@ -178,11 +174,11 @@ export async function POST(req: Request) {
       // Ignorar si no aplica
     }
 
-    return NextResponse.json({ ok: true, guardados, total: lista.length })
+    return NextResponse.json({ ok: true, guardados, total: lista.length }, { headers: corsHeaders })
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || 'Error interno importando eventos.' },
-      { status: 500 }
+      { status: 500, headers: corsHeaders }
     )
   }
 }
