@@ -2,9 +2,7 @@ name: Sincronización Diaria de CP
 
 on:
   schedule:
-    # Todos los días a las 07:30 UTC (08:30 / 09:30 hora peninsular)
-    - cron: '30 7 * * *'
-  # Permite ejecutarlo manualmente desde GitHub -> Actions cuando quieras probarlo
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 jobs:
@@ -17,13 +15,12 @@ jobs:
       - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: '20'
 
       - name: Instalar dependencias
         run: npm ci
 
-      - name: Actualizar Championship Points
+      - name: Sincronizar CP desde Play! Pokémon
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

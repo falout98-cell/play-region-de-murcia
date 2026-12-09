@@ -1,6 +1,12 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = process.env.SUPABASE_URL
+try {
+  process.loadEnvFile('.env.local')
+} catch {
+  // En GitHub Actions las variables vienen del entorno
+}
+
+const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseSecretKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
 if (!supabaseUrl || !supabaseSecretKey) {
@@ -12,6 +18,7 @@ const supabase = createClient(supabaseUrl, supabaseSecretKey)
 
 const LEADERBOARD_URL = 'https://api.play.pokemon.com/services/spar/leaderboards/'
 const PERIOD_ID = '1c13d02f09f3f0713f7e41986bef2f36'
+const TEMPORADA_ACTIVA = '26/27'
 
 const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -96,23 +103,28 @@ async function sincronizarCP() {
 
   const { data: jugadoresLocales, error } = await supabase
     .from('jugadores')
-    .select('id, player_id, nombre, cp_oficiales, puntos_regionales')
+    .select('id, player_id, nombre, nombre_pokemon, temporada, cp_oficiales, puntos_regionales')
     .order('nombre', { ascending: true })
 
   if (error || !jugadoresLocales) {
     throw new Error(`Error leyendo jugadores de Supabase: ${error?.message}`)
   }
 
+  const jugadoresActivos = jugadoresLocales.filter(
+    (j) => !j.temporada || j.temporada === TEMPORADA_ACTIVA
+  )
+
   let encontrados = 0
   let actualizados = 0
   const noEncontrados = []
 
-  for (const jugador of jugadoresLocales) {
-    const clave = normalizarNombre(jugador.nombre)
+  for (const jugador of jugadoresActivos) {
+    const nombreOficial = (jugador.nombre_pokemon || jugador.nombre || '').trim()
+    const clave = normalizarNombre(nombreOficial)
     const datoOficial = rankingEspana.get(clave)
 
     if (!datoOficial) {
-      noEncontrados.push(jugador.nombre)
+      noEncontrados.push(`${jugador.nombre} [buscado: "${nombreOficial}"]`)
       continue
     }
 
@@ -151,12 +163,12 @@ async function sincronizarCP() {
     )
   }
 
-  const detalle = `Revisados: ${jugadoresLocales.length} | Encontrados: ${encontrados} | Actualizados: ${actualizados}`
+  const detalle = `Revisados: ${jugadoresActivos.length} | Encontrados: ${encontrados} | Actualizados: ${actualizados}`
 
   await supabase.from('estado_sincronizacion').upsert({
     id: 1,
     ultima_sync: new Date().toISOString(),
-    jugadores_procesados: jugadoresLocales.length,
+    jugadores_procesados: jugadoresActivos.length,
     estado: 'ok',
     detalle,
   })
