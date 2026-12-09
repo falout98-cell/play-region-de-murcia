@@ -1,11 +1,20 @@
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = process.env.SUPABASE_URL
+// Carga .env.local automáticamente al ejecutarse desde tu PC
+try {
+  process.loadEnvFile('.env.local')
+} catch {
+  // Ignorar si no existe (por ejemplo, si las variables ya están en el entorno)
+}
+
+const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseSecretKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
 if (!supabaseUrl || !supabaseSecretKey) {
-  console.error('Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en las variables de entorno.')
+  console.error(
+    'Falta NEXT_PUBLIC_SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el archivo .env.local'
+  )
   process.exit(1)
 }
 
@@ -91,15 +100,11 @@ async function sincronizarEventos() {
     `&range=${RANGE_KM}&startdate=${hoy}&iskm=true` +
     `&latitude=${LATITUDE}&longitude=${LONGITUDE}&filters=${FILTERS}`
 
-  console.log(`Abriendo Event Locator para fecha ${hoy}...`)
+  console.log(`Consultando Play! Pokémon para fecha ${hoy}...`)
 
   const browser = await chromium.launch({
     headless: true,
-    args: [
-      '--disable-blink-features=AutomationControlled',
-      '--no-sandbox',
-      '--disable-dev-shm-usage',
-    ],
+    args: ['--disable-blink-features=AutomationControlled'],
   })
 
   const tempContext = await browser.newContext()
@@ -107,16 +112,11 @@ async function sincronizarEventos() {
   const nativeUa = await tempPage.evaluate(() => navigator.userAgent)
   await tempContext.close()
 
-  const cleanUa = nativeUa.replace('HeadlessChrome', 'Chrome')
-
   const context = await browser.newContext({
     locale: 'es-ES',
     timezoneId: 'Europe/Madrid',
     viewport: { width: 1366, height: 768 },
-    userAgent: cleanUa,
-    extraHTTPHeaders: {
-      'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
-    },
+    userAgent: nativeUa.replace('HeadlessChrome', 'Chrome'),
   })
 
   await context.addInitScript(() => {
@@ -125,103 +125,39 @@ async function sincronizarEventos() {
 
   const page = await context.newPage()
   let payloadEventos = null
-  const erroresPagina = []
-
-  page.on('pageerror', (err) => {
-    erroresPagina.push(err.message)
-  })
-
-  page.on('requestfailed', (req) => {
-    const url = req.url()
-    if (url.includes('pokemon.com') || url.includes('googleapis.com')) {
-      erroresPagina.push(`FAIL ${url.split('?')[0]} (${req.failure()?.errorText || 'error'})`)
-    }
-  })
 
   try {
     page.on('response', async (res) => {
-      const url = res.url()
       if (
-        url.includes('DataActionGetEventList') &&
+        res.url().includes('DataActionGetEventList') &&
         res.request().method() === 'POST' &&
         res.status() === 200
       ) {
         try {
           const json = await res.json()
           const listaActual = json?.data?.EventList?.List
-          if (Array.isArray(listaActual)) {
-            if (!payloadEventos || listaActual.length > 0) {
-              payloadEventos = json
-            }
+          if (Array.isArray(listaActual) && (!payloadEventos || listaActual.length > 0)) {
+            payloadEventos = json
           }
-        } catch (e) {
-          console.warn('Error leyendo JSON parcial de eventos:', e.message)
+        } catch {
+          // Ignorar respuestas parciales
         }
       }
     })
 
-    const navResponse = await page.goto(urlBuscador, {
-      waitUntil: 'networkidle',
-      timeout: 60000,
-    })
-    console.log(`Página cargada con HTTP ${navResponse?.status() ?? 'desconocido'}`)
+    await page.goto(urlBuscador, { waitUntil: 'domcontentloaded', timeout: 45000 })
 
     const btnCookies = page.locator('#onetrust-accept-btn-handler')
     if (await btnCookies.isVisible().catch(() => false)) {
       await btnCookies.click().catch(() => {})
-      console.log('Banner de cookies aceptado. Recargando...')
-      await esperar(1500)
-      await page.goto(urlBuscador, {
-        waitUntil: 'networkidle',
-        timeout: 60000,
-      })
     }
 
-    // Esperamos hasta 12 segundos a que arranque automáticamente
-    for (let i = 0; i < 12 && !payloadEventos; i++) {
-      await esperar(1000)
-    }
-
-    // Respaldo: introducimos la ubicación en el buscador y lanzamos la búsqueda
-    if (!payloadEventos) {
-      const inputUbicacion = page.locator('input[type="text"], input[type="search"]').first()
-      if (await inputUbicacion.isVisible().catch(() => false)) {
-        await inputUbicacion.click()
-        await inputUbicacion.fill('30190 Albudeite, Spain')
-        await esperar(2000)
-
-        const sugerencia = page.locator('.pac-item').first()
-        if (await sugerencia.isVisible().catch(() => false)) {
-          await sugerencia.click()
-          console.log('Sugerencia de ubicación seleccionada.')
-        } else {
-          await page.keyboard.press('ArrowDown')
-          await page.keyboard.press('Enter')
-          console.log('Tecla Enter enviada al buscador de ubicación.')
-        }
-        await esperar(1500)
-      }
-
-      const btnBuscar = page
-        .locator('button, [role="button"]')
-        .filter({ hasText: /buscar eventos/i })
-        .first()
-
-      if (await btnBuscar.isVisible().catch(() => false)) {
-        await btnBuscar.click({ force: true }).catch(() => {})
-        console.log('Botón "Buscar eventos" pulsado.')
-      }
-    }
-
-    // Esperamos hasta 30 segundos más a que responda DataActionGetEventList
     for (let i = 0; i < 30 && !payloadEventos; i++) {
       await esperar(1000)
     }
 
     if (!payloadEventos) {
-      throw new Error(
-        `No se recibió DataActionGetEventList. Errores detectados: ${erroresPagina.slice(0, 5).join(' | ') || 'ninguno'}`
-      )
+      throw new Error('No se recibió respuesta de DataActionGetEventList tras 30 segundos.')
     }
   } finally {
     await browser.close()
@@ -268,13 +204,13 @@ async function sincronizarEventos() {
       .upsert(registro, { onConflict: 'pokemon_event_id' })
 
     if (error) {
-      console.warn(`Error guardando "${registro.titulo}" (${ev.Guid}):`, error.message)
+      console.warn(`Error guardando "${registro.titulo}":`, error.message)
     } else {
       guardados += 1
     }
   }
 
-  console.log(`Sincronización de calendario completada: ${guardados} de ${lista.length} eventos guardados.`)
+  console.log(`Calendario actualizado: ${guardados} de ${lista.length} eventos guardados en Supabase.`)
 
   await supabase.from('estado_sincronizacion').upsert({
     id: 1,
@@ -284,13 +220,7 @@ async function sincronizarEventos() {
   })
 }
 
-sincronizarEventos().catch(async (err) => {
-  console.error('Error crítico en sync-eventos:', err.message)
-  await supabase.from('estado_sincronizacion').upsert({
-    id: 1,
-    ultima_sync: new Date().toISOString(),
-    estado: 'error',
-    detalle: `Error calendario: ${err.message}`,
-  })
+sincronizarEventos().catch((err) => {
+  console.error('Error en sync-eventos:', err.message)
   process.exit(1)
 })
