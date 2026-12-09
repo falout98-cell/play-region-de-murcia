@@ -9,7 +9,7 @@ function mostrarAviso(texto, esError = false) {
       position: 'fixed',
       bottom: '20px',
       right: '20px',
-      zIndex: '999999',
+      zIndex: '2147483647',
       padding: '12px 18px',
       borderRadius: '10px',
       fontFamily: 'system-ui, sans-serif',
@@ -17,9 +17,8 @@ function mostrarAviso(texto, esError = false) {
       fontWeight: '600',
       color: '#ffffff',
       boxShadow: '0 10px 25px rgba(0,0,0,0.35)',
-      transition: 'opacity 0.3s ease',
     })
-    document.body.appendChild(banner)
+    ;(document.body || document.documentElement).appendChild(banner)
   }
 
   banner.style.backgroundColor = esError ? '#dc2626' : '#059669'
@@ -45,11 +44,13 @@ window.addEventListener('message', async (event) => {
     const data = await res.json()
 
     if (!res.ok) {
+      sincronizadoEnEstaCarga = false
       mostrarAviso(`Error al sincronizar: ${data.error || 'Fallo en servidor'}`, true)
     } else {
       mostrarAviso(`✅ Play Región de Murcia: ${data.guardados} torneos sincronizados`)
     }
   } catch {
+    sincronizadoEnEstaCarga = false
     mostrarAviso('Error de red enviando torneos a Play Región de Murcia', true)
   }
 })
