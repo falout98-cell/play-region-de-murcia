@@ -1,11 +1,12 @@
+import os from 'node:os'
+import path from 'node:path'
 import { chromium } from 'playwright'
 import { createClient } from '@supabase/supabase-js'
 
-// Carga .env.local automáticamente al ejecutarse desde tu PC
 try {
   process.loadEnvFile('.env.local')
 } catch {
-  // Ignorar si no existe (por ejemplo, si las variables ya están en el entorno)
+  // Ignorar si las variables ya están cargadas en el entorno
 }
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -102,28 +103,20 @@ async function sincronizarEventos() {
 
   console.log(`Consultando Play! Pokémon para fecha ${hoy}...`)
 
-  const browser = await chromium.launch({
-    headless: true,
-    args: ['--disable-blink-features=AutomationControlled'],
-  })
-
-  const tempContext = await browser.newContext()
-  const tempPage = await tempContext.newPage()
-  const nativeUa = await tempPage.evaluate(() => navigator.userAgent)
-  await tempContext.close()
-
-  const context = await browser.newContext({
+  const perfilDir = path.join(os.homedir(), '.play-murcia-pw-profile')
+  const context = await chromium.launchPersistentContext(perfilDir, {
+    headless: false,
     locale: 'es-ES',
     timezoneId: 'Europe/Madrid',
-    viewport: { width: 1366, height: 768 },
-    userAgent: nativeUa.replace('HeadlessChrome', 'Chrome'),
+    viewport: { width: 1280, height: 800 },
+    args: ['--disable-blink-features=AutomationControlled'],
   })
 
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => undefined })
   })
 
-  const page = await context.newPage()
+  const page = context.pages()[0] || (await context.newPage())
   let payloadEventos = null
 
   try {
@@ -146,21 +139,30 @@ async function sincronizarEventos() {
     })
 
     await page.goto(urlBuscador, { waitUntil: 'domcontentloaded', timeout: 45000 })
+    console.log('Navegador abierto, esperando respuesta de eventos...')
 
-    const btnCookies = page.locator('#onetrust-accept-btn-handler')
-    if (await btnCookies.isVisible().catch(() => false)) {
-      await btnCookies.click().catch(() => {})
-    }
-
-    for (let i = 0; i < 30 && !payloadEventos; i++) {
+    for (let i = 0; i < 12 && !payloadEventos; i++) {
+      const btnCookies = page.locator('#onetrust-accept-btn-handler')
+      if (await btnCookies.isVisible().catch(() => false)) {
+        await btnCookies.click().catch(() => {})
+        console.log('Cookies aceptadas.')
+      }
       await esperar(1000)
     }
 
     if (!payloadEventos) {
-      throw new Error('No se recibió respuesta de DataActionGetEventList tras 30 segundos.')
+      console.log('Recargando página con la sesión ya validada...')
+      await page.goto(urlBuscador, { waitUntil: 'domcontentloaded', timeout: 45000 })
+      for (let i = 0; i < 30 && !payloadEventos; i++) {
+        await esperar(1000)
+      }
+    }
+
+    if (!payloadEventos) {
+      throw new Error('No se recibió respuesta de DataActionGetEventList tras 42 segundos.')
     }
   } finally {
-    await browser.close()
+    await context.close()
   }
 
   const lista = payloadEventos?.data?.EventList?.List || []
