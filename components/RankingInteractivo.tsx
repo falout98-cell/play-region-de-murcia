@@ -40,11 +40,12 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
 
   const jugadoresVisibles = useMemo(() => {
     return jugadoresTemporada.filter((j) => {
-      if (equipoFiltro && j.equipo !== equipoFiltro) return false
+      if (equipoFiltro && j.equipo?.trim() !== equipoFiltro) return false
       const q = busqueda.toLowerCase().trim()
       if (!q) return true
       return (
         j.nombre.toLowerCase().includes(q) ||
+        (j.nombre_pokemon && j.nombre_pokemon.toLowerCase().includes(q)) ||
         j.player_id.toLowerCase().includes(q) ||
         (j.municipio && j.municipio.toLowerCase().includes(q)) ||
         (j.equipo && j.equipo.toLowerCase().includes(q))
@@ -58,7 +59,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-4">
           <span className="border-b-2 border-amber-400 pb-1 text-sm font-extrabold text-white">
-            Región de Murcia
+            Región de Murcia • Masters
           </span>
         </div>
 
@@ -92,7 +93,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
       <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
         <Info className="h-4 w-4 shrink-0 text-amber-400" />
         <span>
-          El municipio representa dónde juega habitualmente el jugador en la Región de Murcia, y no su lugar de origen.
+          Clasificación regional de jugadores Masters que compiten habitualmente en tiendas de la Región de Murcia.
         </span>
       </div>
 
@@ -182,7 +183,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
         </div>
       </div>
 
-      {/* LISTA DE JUGADORES ESTILO PLAYGALICIA */}
+      {/* LISTA DE JUGADORES */}
       <div className="space-y-2">
         {jugadoresVisibles.length > 0 ? (
           jugadoresVisibles.map((jugador) => {
@@ -209,7 +210,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                   </span>
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <p className="truncate text-sm font-bold text-white sm:text-base">
                         {jugador.nombre}
                       </p>
@@ -219,15 +220,23 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                         </span>
                       )}
                     </div>
-                    {jugador.municipio && (
-                      <p className="text-[11px] text-slate-500 sm:hidden">{jugador.municipio}</p>
-                    )}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 sm:hidden">
+                      {jugador.municipio && (
+                        <span className="text-[11px] text-slate-500">{jugador.municipio}</span>
+                      )}
+                      {jugador.equipo && (
+                        <span className="inline-flex items-center gap-1 rounded border border-red-900/50 bg-red-950/50 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                          <Shield className="h-2.5 w-2.5 text-amber-400" />
+                          {jugador.equipo}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-4 shrink-0">
                   {jugador.equipo && (
-                    <span className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/50 px-2.5 py-1 text-xs font-bold text-red-300">
+                    <span className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/50 px-2.5 py-1 text-xs font-bold text-red-300">
                       <Shield className="h-3.5 w-3.5 text-amber-400" />
                       {jugador.equipo}
                     </span>

@@ -2,13 +2,25 @@ export interface Jugador {
   id: string
   player_id: string
   nombre: string
+  nombre_pokemon?: string | null
   municipio: string | null
   equipo: string | null
+  division?: string | null
   cp_oficiales: number
   puntos_regionales: number
   temporada: string
   ultimo_cambio_cp: number
   created_at: string
+}
+
+export interface SolicitudRanking {
+  id: string
+  created_at: string
+  nombre_web: string
+  nombre_pokemon: string
+  equipo: string | null
+  telefono: string
+  estado: 'pendiente' | 'aprobado' | 'rechazado'
 }
 
 export interface EventoCalendario {
@@ -20,6 +32,7 @@ export interface EventoCalendario {
   hora: string | null
   tienda: string
   municipio: string
+  direccion?: string | null
   formato: string
   precio: string | null
   enlace_inscripcion: string | null

@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { parsearArchivoTDF, type TorneoTDF } from '@/lib/tdfParser'
-import type { Jugador, EventoCalendario } from '@/types/database'
+import ImportarEventosJson from '@/components/ImportarEventosJson'
+import type { Jugador, EventoCalendario, SolicitudRanking } from '@/types/database'
 import {
   ShieldCheck,
   LogOut,
@@ -17,7 +18,19 @@ import {
   AlertCircle,
   Search,
   RefreshCw,
+  Inbox,
+  Check,
+  X,
+  Phone,
 } from 'lucide-react'
+
+interface EdicionSolicitud {
+  nombre_web: string
+  nombre_pokemon: string
+  equipo: string
+  municipio: string
+  player_id: string
+}
 
 export default function AdminPanel() {
   const supabase = createClient()
@@ -31,18 +44,22 @@ export default function AdminPanel() {
   const [enviandoLogin, setEnviandoLogin] = useState(false)
 
   // Pestaña activa y avisos
-  const [tab, setTab] = useState<'jugadores' | 'calendario'>('jugadores')
+  const [tab, setTab] = useState<'solicitudes' | 'jugadores' | 'calendario'>('solicitudes')
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
 
   // Datos cargados
+  const [solicitudes, setSolicitudes] = useState<SolicitudRanking[]>([])
+  const [edicionesSol, setEdicionesSol] = useState<Record<string, EdicionSolicitud>>({})
+  const [procesandoSolId, setProcesandoSolId] = useState<string | null>(null)
   const [jugadores, setJugadores] = useState<Jugador[]>([])
   const [eventos, setEventos] = useState<EventoCalendario[]>([])
   const [filtroJugador, setFiltroJugador] = useState('')
 
-  // Formulario Jugador (solo datos de ficha; los CP los gestiona la sincronización)
+  // Formulario Jugador
   const [editandoId, setEditandoId] = useState<string | null>(null)
   const [playerId, setPlayerId] = useState('')
   const [nombreJugador, setNombreJugador] = useState('')
+  const [nombrePokemonJugador, setNombrePokemonJugador] = useState('')
   const [municipioJugador, setMunicipioJugador] = useState('Cartagena')
   const [equipoJugador, setEquipoJugador] = useState('')
   const [temporadaJugador, setTemporadaJugador] = useState('26/27')
@@ -80,10 +97,35 @@ export default function AdminPanel() {
   }
 
   async function cargarDatos() {
-    const [{ data: jugs }, { data: evs }] = await Promise.all([
+    const [{ data: sols }, { data: jugs }, { data: evs }] = await Promise.all([
+      supabase
+        .from('solicitudes_ranking')
+        .select('*')
+        .eq('estado', 'pendiente')
+        .order('created_at', { ascending: true }),
       supabase.from('jugadores').select('*').order('cp_oficiales', { ascending: false }),
       supabase.from('eventos_calendario').select('*').order('fecha', { ascending: false }),
     ])
+
+    if (sols) {
+      const listaSols = sols as SolicitudRanking[]
+      setSolicitudes(listaSols)
+      setEdicionesSol((prev) => {
+        const next: Record<string, EdicionSolicitud> = { ...prev }
+        for (const s of listaSols) {
+          if (!next[s.id]) {
+            next[s.id] = {
+              nombre_web: s.nombre_web,
+              nombre_pokemon: s.nombre_pokemon,
+              equipo: s.equipo || '',
+              municipio: 'Región de Murcia',
+              player_id: '',
+            }
+          }
+        }
+        return next
+      })
+    }
     if (jugs) setJugadores(jugs as Jugador[])
     if (evs) setEventos(evs as EventoCalendario[])
   }
@@ -112,10 +154,118 @@ export default function AdminPanel() {
     setUsuarioEmail(null)
   }
 
+  function actualizarEdicionSol(id: string, campo: keyof EdicionSolicitud, valor: string) {
+    setEdicionesSol((prev) => ({
+      ...prev,
+      [id]: {
+        ...prev[id],
+        [campo]: valor,
+      },
+    }))
+  }
+
+  async function aprobarSolicitud(sol: SolicitudRanking) {
+    const datos = edicionesSol[sol.id] || {
+      nombre_web: sol.nombre_web,
+      nombre_pokemon: sol.nombre_pokemon,
+      equipo: sol.equipo || '',
+      municipio: 'Región de Murcia',
+      player_id: '',
+    }
+
+    if (!datos.nombre_web.trim() || !datos.nombre_pokemon.trim()) {
+      setMensaje({
+        tipo: 'error',
+        texto: 'El nombre en la web y el nombre oficial de Pokémon son obligatorios.',
+      })
+      return
+    }
+
+    setProcesandoSolId(sol.id)
+    setMensaje(null)
+
+    try {
+      // Comprobar si ya existe el jugador por nombre_pokemon o player_id para actualizarlo en vez de duplicar
+      const { data: existente } = await supabase
+        .from('jugadores')
+        .select('id')
+        .ilike('nombre_pokemon', datos.nombre_pokemon.trim())
+        .maybeSingle()
+
+      if (existente) {
+        const { error: errUpd } = await supabase
+          .from('jugadores')
+          .update({
+            nombre: datos.nombre_web.trim(),
+            nombre_pokemon: datos.nombre_pokemon.trim(),
+            equipo: datos.equipo.trim() || null,
+            municipio: datos.municipio.trim() || null,
+            division: 'Masters',
+          })
+          .eq('id', existente.id)
+
+        if (errUpd) throw new Error(errUpd.message)
+      } else {
+        const pidFinal =
+          datos.player_id.trim() || `SOL-${sol.id.slice(0, 8).toUpperCase()}`
+
+        const { error: errIns } = await supabase.from('jugadores').insert({
+          player_id: pidFinal,
+          nombre: datos.nombre_web.trim(),
+          nombre_pokemon: datos.nombre_pokemon.trim(),
+          equipo: datos.equipo.trim() || null,
+          municipio: datos.municipio.trim() || null,
+          temporada: '26/27',
+          division: 'Masters',
+        })
+
+        if (errIns) throw new Error(errIns.message)
+      }
+
+      await supabase
+        .from('solicitudes_ranking')
+        .update({ estado: 'aprobado' })
+        .eq('id', sol.id)
+
+      setMensaje({
+        tipo: 'ok',
+        texto: `Solicitud aprobada: ${datos.nombre_web} añadido al ranking (vinculado a "${datos.nombre_pokemon}").`,
+      })
+      await cargarDatos()
+    } catch (err) {
+      setMensaje({
+        tipo: 'error',
+        texto: err instanceof Error ? err.message : 'Error al aprobar la solicitud.',
+      })
+    } finally {
+      setProcesandoSolId(null)
+    }
+  }
+
+  async function rechazarSolicitud(sol: SolicitudRanking) {
+    if (!confirm(`¿Rechazar la solicitud de ${sol.nombre_web}?`)) return
+    setProcesandoSolId(sol.id)
+    setMensaje(null)
+
+    const { error } = await supabase
+      .from('solicitudes_ranking')
+      .update({ estado: 'rechazado' })
+      .eq('id', sol.id)
+
+    if (error) {
+      setMensaje({ tipo: 'error', texto: error.message })
+    } else {
+      setMensaje({ tipo: 'ok', texto: `Solicitud de ${sol.nombre_web} rechazada.` })
+      await cargarDatos()
+    }
+    setProcesandoSolId(null)
+  }
+
   function limpiarFormJugador() {
     setEditandoId(null)
     setPlayerId('')
     setNombreJugador('')
+    setNombrePokemonJugador('')
     setMunicipioJugador('Cartagena')
     setEquipoJugador('')
     setTemporadaJugador('26/27')
@@ -125,6 +275,7 @@ export default function AdminPanel() {
     setEditandoId(j.id)
     setPlayerId(j.player_id)
     setNombreJugador(j.nombre)
+    setNombrePokemonJugador(j.nombre_pokemon || j.nombre)
     setMunicipioJugador(j.municipio || '')
     setEquipoJugador(j.equipo || '')
     setTemporadaJugador(j.temporada || '26/27')
@@ -135,16 +286,20 @@ export default function AdminPanel() {
     e.preventDefault()
     setMensaje(null)
 
+    const pidFinal =
+      playerId.trim() || `MAN-${Date.now().toString().slice(-6)}`
+
     const payload = {
-      player_id: playerId.trim(),
+      player_id: pidFinal,
       nombre: nombreJugador.trim(),
+      nombre_pokemon: nombrePokemonJugador.trim() || nombreJugador.trim(),
       municipio: municipioJugador.trim() || null,
       equipo: equipoJugador.trim() || null,
       temporada: temporadaJugador,
+      division: 'Masters',
     }
 
     if (editandoId) {
-      // No tocamos cp_oficiales ni ultimo_cambio_cp para respetar los datos sincronizados
       const { error } = await supabase.from('jugadores').update(payload).eq('id', editandoId)
       if (error) {
         setMensaje({ tipo: 'error', texto: `Error al actualizar: ${error.message}` })
@@ -215,8 +370,10 @@ export default function AdminPanel() {
         .map((j) => ({
           player_id: j.player_id,
           nombre: j.nombre,
+          nombre_pokemon: j.nombre,
           municipio: tdfMunicipio.trim() || null,
           temporada: '26/27',
+          division: 'Masters',
         }))
 
       if (nuevos.length > 0) {
@@ -254,21 +411,21 @@ export default function AdminPanel() {
         todosJugadores?.forEach((j) => idPorPlayerId.set(j.player_id, j.id))
 
         const filasResultados = tdfPreview.jugadores
-        .map((j) => {
-          const uuid = idPorPlayerId.get(j.player_id)
-          if (!uuid) return null
-          return {
-            torneo_id: torneoCreado.id,
-            jugador_id: uuid,
-            posicion: j.posicion,
-            division: j.division,
-            victorias: j.victorias,
-            derrotas: j.derrotas,
-            empates: j.empates,
-            puntos_match: j.victorias * 3 + j.empates,
-          }
-        })
-        .filter((fila): fila is NonNullable<typeof fila> => fila !== null)
+          .map((j) => {
+            const uuid = idPorPlayerId.get(j.player_id)
+            if (!uuid) return null
+            return {
+              torneo_id: torneoCreado.id,
+              jugador_id: uuid,
+              posicion: j.posicion,
+              division: j.division,
+              victorias: j.victorias,
+              derrotas: j.derrotas,
+              empates: j.empates,
+              puntos_match: j.victorias * 3 + j.empates,
+            }
+          })
+          .filter((fila): fila is NonNullable<typeof fila> => fila !== null)
 
         if (filasResultados.length > 0) {
           await supabase
@@ -279,7 +436,7 @@ export default function AdminPanel() {
 
       setMensaje({
         tipo: 'ok',
-        texto: `Importación completada: ${tdfPreview.jugadores.length} jugadores procesados (${nuevos.length} nuevos añadidos con su Player ID).`,
+        texto: `Importación completada: ${tdfPreview.jugadores.length} jugadores procesados (${nuevos.length} nuevos añadidos).`,
       })
       setTdfPreview(null)
       await cargarDatos()
@@ -404,6 +561,7 @@ export default function AdminPanel() {
     if (!q) return true
     return (
       j.nombre.toLowerCase().includes(q) ||
+      (j.nombre_pokemon && j.nombre_pokemon.toLowerCase().includes(q)) ||
       j.player_id.toLowerCase().includes(q) ||
       (j.equipo && j.equipo.toLowerCase().includes(q))
     )
@@ -447,7 +605,24 @@ export default function AdminPanel() {
       )}
 
       {/* Selector de pestañas */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setTab('solicitudes')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors ${
+            tab === 'solicitudes'
+              ? 'bg-red-800 text-white border border-amber-500/40'
+              : 'bg-[#0F1522] text-slate-400 border border-slate-800 hover:text-white'
+          }`}
+        >
+          <Inbox className="h-4 w-4" />
+          <span>Solicitudes</span>
+          {solicitudes.length > 0 && (
+            <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-slate-950">
+              {solicitudes.length}
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => setTab('jugadores')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors ${
@@ -472,6 +647,138 @@ export default function AdminPanel() {
           Eventos del Calendario
         </button>
       </div>
+
+      {/* PESTAÑA 0: SOLICITUDES PENDIENTES */}
+      {tab === 'solicitudes' && (
+        <div className="rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-extrabold text-white">
+              Solicitudes pendientes de alta ({solicitudes.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Verifica que el nombre oficial coincide con Play! Pokémon (Masters España) y pulsa Aprobar para incorporarlo al ranking.
+            </p>
+          </div>
+
+          {solicitudes.length === 0 ? (
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 py-10 text-center text-xs text-slate-400">
+              No hay solicitudes pendientes en este momento.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {solicitudes.map((sol) => {
+                const ed = edicionesSol[sol.id] || {
+                  nombre_web: sol.nombre_web,
+                  nombre_pokemon: sol.nombre_pokemon,
+                  equipo: sol.equipo || '',
+                  municipio: 'Región de Murcia',
+                  player_id: '',
+                }
+                const cargando = procesandoSolId === sol.id
+
+                return (
+                  <div
+                    key={sol.id}
+                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+                      <div className="flex items-center gap-3 text-xs">
+                        <span className="font-bold text-amber-400">
+                          {new Date(sol.created_at).toLocaleDateString('es-ES')}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 font-mono text-slate-200">
+                          <Phone className="h-3 w-3 text-emerald-400" />
+                          {sol.telefono}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={cargando}
+                          onClick={() => aprobarSolicitud(sol)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {cargando ? 'Aprobando...' : 'Aprobar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cargando}
+                          onClick={() => rechazarSolicitud(sol)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:border-red-700 hover:text-red-300 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Rechazar
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Nombre en PlayMurcia
+                        </label>
+                        <input
+                          type="text"
+                          value={ed.nombre_web}
+                          onChange={(e) =>
+                            actualizarEdicionSol(sol.id, 'nombre_web', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Nombre en Pokémon.com (Sync CP)
+                        </label>
+                        <input
+                          type="text"
+                          value={ed.nombre_pokemon}
+                          onChange={(e) =>
+                            actualizarEdicionSol(sol.id, 'nombre_pokemon', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-xs text-amber-200"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Equipo
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Sin equipo"
+                          value={ed.equipo}
+                          onChange={(e) =>
+                            actualizarEdicionSol(sol.id, 'equipo', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Municipio / Tienda habitual
+                        </label>
+                        <input
+                          type="text"
+                          value={ed.municipio}
+                          onChange={(e) =>
+                            actualizarEdicionSol(sol.id, 'municipio', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* PESTAÑA 1: JUGADORES Y TDF */}
       {tab === 'jugadores' && (
@@ -552,7 +859,7 @@ export default function AdminPanel() {
               )}
             </div>
 
-            {/* BLOQUE B: AÑADIR / EDITAR FICHA DE JUGADOR (SIN CP MANUALES) */}
+            {/* BLOQUE B: AÑADIR / EDITAR FICHA DE JUGADOR */}
             <form
               onSubmit={guardarJugador}
               className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-4"
@@ -577,25 +884,12 @@ export default function AdminPanel() {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                      Player ID oficial *
+                      Nombre en la web *
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="Ej. 1234567"
-                      value={playerId}
-                      onChange={(e) => setPlayerId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                      Nombre completo *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nombre y apellidos"
+                      placeholder="Nombre visible en el ranking"
                       value={nombreJugador}
                       onChange={(e) => setNombreJugador(e.target.value)}
                       className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
@@ -603,14 +897,15 @@ export default function AdminPanel() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                      Municipio (Región de Murcia)
+                      Nombre en Pokémon.com (Sync CP) *
                     </label>
                     <input
                       type="text"
-                      placeholder="Cartagena, Murcia, Lorca..."
-                      value={municipioJugador}
-                      onChange={(e) => setMunicipioJugador(e.target.value)}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                      required
+                      placeholder="Nombre exacto en leaderboard"
+                      value={nombrePokemonJugador}
+                      onChange={(e) => setNombrePokemonJugador(e.target.value)}
+                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-amber-200"
                     />
                   </div>
                   <div>
@@ -625,12 +920,36 @@ export default function AdminPanel() {
                       className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                      Municipio
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Cartagena, Murcia, Lorca..."
+                      value={municipioJugador}
+                      onChange={(e) => setMunicipioJugador(e.target.value)}
+                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                      Player ID oficial (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Se rellena solo con TOM o si lo conoces"
+                      value={playerId}
+                      onChange={(e) => setPlayerId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
                   <RefreshCw className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                   <span>
-                    Los <strong>Championship Points (CP)</strong> se obtienen y actualizan automáticamente mediante la sincronización con Play! Pokémon.
+                    Los <strong>Championship Points (CP)</strong> se actualizan automáticamente cruzando el <em>Nombre en Pokémon.com</em>.
                   </span>
                 </div>
               </div>
@@ -666,8 +985,8 @@ export default function AdminPanel() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
-                    <th className="py-2 pr-3">Player ID</th>
-                    <th className="py-2 pr-3">Nombre</th>
+                    <th className="py-2 pr-3">Nombre Web</th>
+                    <th className="py-2 pr-3">Nombre Pokémon.com</th>
                     <th className="py-2 pr-3">Municipio</th>
                     <th className="py-2 pr-3">Equipo</th>
                     <th className="py-2 pr-3 text-right">CP (Sync)</th>
@@ -677,8 +996,10 @@ export default function AdminPanel() {
                 <tbody className="divide-y divide-slate-800/60">
                   {jugadoresFiltrados.map((j) => (
                     <tr key={j.id} className="hover:bg-slate-900/50">
-                      <td className="py-2.5 pr-3 font-mono text-amber-400">{j.player_id}</td>
                       <td className="py-2.5 pr-3 font-semibold text-white">{j.nombre}</td>
+                      <td className="py-2.5 pr-3 text-amber-300/90">
+                        {j.nombre_pokemon || j.nombre}
+                      </td>
                       <td className="py-2.5 pr-3 text-slate-400">{j.municipio || '—'}</td>
                       <td className="py-2.5 pr-3 text-red-300 font-semibold">{j.equipo || '—'}</td>
                       <td className="py-2.5 pr-3 text-right font-bold text-white">
@@ -710,159 +1031,163 @@ export default function AdminPanel() {
 
       {/* PESTAÑA 2: CALENDARIO */}
       {tab === 'calendario' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <form
-            onSubmit={crearEvento}
-            className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-3"
-          >
-            <h2 className="text-sm font-extrabold text-white">Publicar nuevo evento</h2>
+        <div className="space-y-6">
+          <ImportarEventosJson />
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                Título del torneo *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="Ej. League Cup Diciembre - Santana Friki"
-                value={evTitulo}
-                onChange={(e) => setEvTitulo(e.target.value)}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Tipo *</label>
-                <select
-                  value={evTipo}
-                  onChange={(e) => setEvTipo(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                >
-                  <option>Copa de Liga</option>
-                  <option>Desafío de Liga</option>
-                  <option>Liga</option>
-                  <option>Prelanzamiento</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Fecha *</label>
-                <input
-                  type="date"
-                  required
-                  value={evFecha}
-                  onChange={(e) => setEvFecha(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  Tienda *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej. Santana Friki"
-                  value={evTienda}
-                  onChange={(e) => setEvTienda(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  Municipio *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Cartagena, Murcia..."
-                  value={evMunicipio}
-                  onChange={(e) => setEvMunicipio(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Hora</label>
-                <input
-                  type="text"
-                  value={evHora}
-                  onChange={(e) => setEvHora(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Formato</label>
-                <input
-                  type="text"
-                  value={evFormato}
-                  onChange={(e) => setEvFormato(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Precio</label>
-                <input
-                  type="text"
-                  placeholder="10€"
-                  value={evPrecio}
-                  onChange={(e) => setEvPrecio(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                Enlace oficial / inscripción
-              </label>
-              <input
-                type="url"
-                placeholder="https://..."
-                value={evEnlace}
-                onChange={(e) => setEvEnlace(e.target.value)}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-red-700 py-2.5 text-xs font-extrabold text-white hover:bg-red-600"
+          <div className="grid gap-6 lg:grid-cols-12">
+            <form
+              onSubmit={crearEvento}
+              className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-3"
             >
-              Publicar en Calendario
-            </button>
-          </form>
+              <h2 className="text-sm font-extrabold text-white">Publicar nuevo evento</h2>
 
-          <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-3">
-            <h2 className="text-sm font-extrabold text-white">
-              Eventos publicados ({eventos.length})
-            </h2>
-            <div className="space-y-2 max-h-[520px] overflow-y-auto">
-              {eventos.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-amber-400 mr-2">{ev.fecha}</span>
-                    <span className="font-semibold text-white">{ev.titulo}</span>
-                    <p className="text-[11px] text-slate-400">
-                      {ev.tipo} • {ev.tienda} ({ev.municipio})
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => eliminarEvento(ev.id, ev.titulo)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-950 hover:text-red-400"
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                  Título del torneo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej. League Cup Diciembre - Santana Friki"
+                  value={evTitulo}
+                  onChange={(e) => setEvTitulo(e.target.value)}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Tipo *</label>
+                  <select
+                    value={evTipo}
+                    onChange={(e) => setEvTipo(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                    <option>Copa de Liga</option>
+                    <option>Desafío de Liga</option>
+                    <option>Liga</option>
+                    <option>Prelanzamiento</option>
+                  </select>
                 </div>
-              ))}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Fecha *</label>
+                  <input
+                    type="date"
+                    required
+                    value={evFecha}
+                    onChange={(e) => setEvFecha(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    Tienda *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ej. Santana Friki"
+                    value={evTienda}
+                    onChange={(e) => setEvTienda(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                    Municipio *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Cartagena, Murcia..."
+                    value={evMunicipio}
+                    onChange={(e) => setEvMunicipio(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Hora</label>
+                  <input
+                    type="text"
+                    value={evHora}
+                    onChange={(e) => setEvHora(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Formato</label>
+                  <input
+                    type="text"
+                    value={evFormato}
+                    onChange={(e) => setEvFormato(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Precio</label>
+                  <input
+                    type="text"
+                    placeholder="10€"
+                    value={evPrecio}
+                    onChange={(e) => setEvPrecio(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                  Enlace oficial / inscripción
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  value={evEnlace}
+                  onChange={(e) => setEvEnlace(e.target.value)}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-red-700 py-2.5 text-xs font-extrabold text-white hover:bg-red-600"
+              >
+                Publicar en Calendario
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-3">
+              <h2 className="text-sm font-extrabold text-white">
+                Eventos publicados ({eventos.length})
+              </h2>
+              <div className="space-y-2 max-h-[520px] overflow-y-auto">
+                {eventos.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-amber-400 mr-2">{ev.fecha}</span>
+                      <span className="font-semibold text-white">{ev.titulo}</span>
+                      <p className="text-[11px] text-slate-400">
+                        {ev.tipo} • {ev.tienda} ({ev.municipio})
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => eliminarEvento(ev.id, ev.titulo)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-950 hover:text-red-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
