@@ -25,7 +25,8 @@ const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // Elimina tildes, espacios duplicados y pasa a minúsculas para cruzar nombres con exactitud
 function normalizarNombre(nombre) {
   if (!nombre) return ''
-  return nombre
+  return 
+  .replace(/\s*\([A-Z]{2,3}\)\s*$/i, '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
