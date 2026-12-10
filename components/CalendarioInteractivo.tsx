@@ -6,7 +6,6 @@ import {
   ChevronRight,
   MapPin,
   Clock,
-  ExternalLink,
   X,
   Coins,
   Layers,
@@ -60,7 +59,13 @@ function coincideTipo(tipoEvento: string, filtro: string) {
   if (filtro === 'Desafío') return t.includes('desaf') || t.includes('challenge')
   if (filtro === 'Prelanzamiento') return t.includes('pre')
   if (filtro === 'Liga')
-    return !t.includes('copa') && !t.includes('cup') && !t.includes('desaf') && !t.includes('challenge') && !t.includes('pre')
+    return (
+      !t.includes('copa') &&
+      !t.includes('cup') &&
+      !t.includes('desaf') &&
+      !t.includes('challenge') &&
+      !t.includes('pre')
+    )
   return true
 }
 
@@ -75,7 +80,7 @@ export default function CalendarioInteractivo({
   ).padStart(2, '0')}`
 
   const [anio, setAnio] = useState(hoyObj.getFullYear())
-  const [mes, setMes] = useState(hoyObj.getMonth()) // 0-11
+  const [mes, setMes] = useState(hoyObj.getMonth())
   const [municipioFiltro, setMunicipioFiltro] = useState('Todas')
   const [tipoFiltro, setTipoFiltro] = useState('Todos')
   const [tiendaFiltro, setTiendaFiltro] = useState('Todas')
@@ -96,7 +101,10 @@ export default function CalendarioInteractivo({
 
   const eventosFiltrados = useMemo(() => {
     return eventos.filter((ev) => {
-      if (municipioFiltro !== 'Todas' && ev.municipio.toLowerCase() !== municipioFiltro.toLowerCase()) {
+      if (
+        municipioFiltro !== 'Todas' &&
+        ev.municipio.toLowerCase() !== municipioFiltro.toLowerCase()
+      ) {
         return false
       }
       if (!coincideTipo(ev.tipo, tipoFiltro)) return false
@@ -105,11 +113,9 @@ export default function CalendarioInteractivo({
     })
   }, [eventos, municipioFiltro, tipoFiltro, tiendaFiltro])
 
-  // Celdas del mes actual (Lunes a Domingo)
   const celdasMes = useMemo(() => {
     const primerDia = new Date(anio, mes, 1)
     const ultimoDia = new Date(anio, mes + 1, 0)
-    // Convertir domingo (0) en 6 y lunes (1) en 0
     const offsetInicio = (primerDia.getDay() + 6) % 7
     const totalDias = ultimoDia.getDate()
 
@@ -143,7 +149,6 @@ export default function CalendarioInteractivo({
     setMes(hoyObj.getMonth())
   }
 
-  // Eventos del mes actual para contador y vista lista/semana
   const prefijoMes = `${anio}-${String(mes + 1).padStart(2, '0')}`
   const eventosDelMes = eventosFiltrados.filter((e) => e.fecha.startsWith(prefijoMes))
 
@@ -160,7 +165,6 @@ export default function CalendarioInteractivo({
           </span>
         </div>
 
-        {/* Fila de filtros estilo PlayGalicia */}
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800/90 bg-[#0F1522] p-3">
           {/* Filtro Municipio */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -253,7 +257,6 @@ export default function CalendarioInteractivo({
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
-            {/* Leyenda de colores */}
             <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-400">
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-red-500" /> Copa de Liga
@@ -269,7 +272,6 @@ export default function CalendarioInteractivo({
               </span>
             </div>
 
-            {/* Selector de vista */}
             <div className="inline-flex rounded-xl border border-slate-800 bg-[#0F1522] p-1 text-xs font-semibold">
               {(['semana', 'mes', 'lista'] as const).map((v) => (
                 <button
@@ -462,17 +464,6 @@ export default function CalendarioInteractivo({
                 </p>
               )}
             </div>
-
-            {eventoActivo.enlace_inscripcion && (
-              <a
-                href={eventoActivo.enlace_inscripcion}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-700 py-2.5 text-sm font-bold text-white hover:bg-red-600 transition-colors"
-              >
-                Abrir enlace oficial / inscripción <ExternalLink className="h-4 w-4" />
-              </a>
-            )}
           </div>
         </div>
       )}
