@@ -14,8 +14,7 @@ import type { EventoCalendario } from '@/types/database'
 
 const MUNICIPIOS_BASE = ['Todas', 'Cartagena', 'Murcia', 'Lorca', 'Molina de Segura']
 
-const TIPOS_FILTRO = [
-  { id: 'Todos', label: 'Todos', dot: '' },
+const TIPOS_INDIVIDUALES = [
   { id: 'Copa', label: 'Copa', dot: 'bg-red-500' },
   { id: 'Desafío', label: 'Desafío', dot: 'bg-sky-400' },
   { id: 'Liga', label: 'Liga', dot: 'bg-amber-400' },
@@ -52,8 +51,7 @@ function estiloPorTipo(tipo: string) {
   }
 }
 
-function coincideTipo(tipoEvento: string, filtro: string) {
-  if (filtro === 'Todos') return true
+function coincideTipoUnico(tipoEvento: string, filtro: string) {
   const t = tipoEvento.toLowerCase()
   if (filtro === 'Copa') return t.includes('copa') || t.includes('cup')
   if (filtro === 'Desafío') return t.includes('desaf') || t.includes('challenge')
@@ -69,6 +67,11 @@ function coincideTipo(tipoEvento: string, filtro: string) {
   return true
 }
 
+function coincideTipos(tipoEvento: string, filtros: string[]) {
+  if (filtros.length === 0) return true
+  return filtros.some((f) => coincideTipoUnico(tipoEvento, f))
+}
+
 export default function CalendarioInteractivo({
   eventos,
 }: {
@@ -82,10 +85,19 @@ export default function CalendarioInteractivo({
   const [anio, setAnio] = useState(hoyObj.getFullYear())
   const [mes, setMes] = useState(hoyObj.getMonth())
   const [municipioFiltro, setMunicipioFiltro] = useState('Todas')
-  const [tipoFiltro, setTipoFiltro] = useState('Todos')
+  const [tiposFiltro, setTiposFiltro] = useState<string[]>([])
   const [tiendaFiltro, setTiendaFiltro] = useState('Todas')
   const [vista, setVista] = useState<'mes' | 'semana' | 'lista'>('mes')
   const [eventoActivo, setEventoActivo] = useState<EventoCalendario | null>(null)
+
+  function toggleTipo(id: string) {
+    setTiposFiltro((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      // Si se seleccionan los 4 tipos a la vez, volver a "Todos" ([])
+      if (next.length === TIPOS_INDIVIDUALES.length) return []
+      return next
+    })
+  }
 
   const tiendasDisponibles = useMemo(() => {
     const set = new Set<string>()
@@ -107,11 +119,11 @@ export default function CalendarioInteractivo({
       ) {
         return false
       }
-      if (!coincideTipo(ev.tipo, tipoFiltro)) return false
+      if (!coincideTipos(ev.tipo, tiposFiltro)) return false
       if (tiendaFiltro !== 'Todas' && ev.tienda !== tiendaFiltro) return false
       return true
     })
-  }, [eventos, municipioFiltro, tipoFiltro, tiendaFiltro])
+  }, [eventos, municipioFiltro, tiposFiltro, tiendaFiltro])
 
   const celdasMes = useMemo(() => {
     const primerDia = new Date(anio, mes, 1)
@@ -188,25 +200,39 @@ export default function CalendarioInteractivo({
 
           <div className="hidden h-5 w-px bg-slate-800 lg:block" />
 
-          {/* Filtro Tipo */}
+          {/* Filtro Tipo (Selección múltiple) */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Tipo
             </span>
-            {TIPOS_FILTRO.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTipoFiltro(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  tipoFiltro === t.id
-                    ? 'bg-slate-800 text-amber-300 border border-amber-500/40'
-                    : 'bg-slate-900/80 text-slate-400 hover:text-white'
-                }`}
-              >
-                {t.dot && <span className={`h-2 w-2 rounded-full ${t.dot}`} />}
-                {t.label}
-              </button>
-            ))}
+            <button
+              onClick={() => setTiposFiltro([])}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                tiposFiltro.length === 0
+                  ? 'bg-slate-800 text-amber-300 border border-amber-500/40'
+                  : 'bg-slate-900/80 text-slate-400 hover:text-white'
+              }`}
+            >
+              Todos
+            </button>
+
+            {TIPOS_INDIVIDUALES.map((t) => {
+              const activo = tiposFiltro.includes(t.id)
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => toggleTipo(t.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    activo
+                      ? 'bg-slate-800 text-amber-300 border border-amber-500/50 shadow-xs'
+                      : 'bg-slate-900/80 text-slate-400 border border-transparent hover:text-white'
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${t.dot}`} />
+                  {t.label}
+                </button>
+              )
+            })}
           </div>
 
           {/* Selector de Tienda */}
