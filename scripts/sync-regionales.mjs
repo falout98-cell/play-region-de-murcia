@@ -29,6 +29,8 @@ const PAISES_EUROPA = new Set([
   'SE', 'SI', 'SK', 'SM', 'UA', 'UK', 'VA', 'WL',
 ])
 
+const PARTICULAS_NOMBRE = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y'])
+
 const MESES_EN = {
   january: 1, jan: 1,
   february: 2, feb: 2,
@@ -95,6 +97,71 @@ function normalizarNombre(nombre) {
     .trim()
 }
 
+function tokenizarNombre(nombre) {
+  return normalizarNombre(nombre)
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !PARTICULAS_NOMBRE.has(t))
+}
+
+function obtenerCandidatosJugador(jugador) {
+  const aliasesLabs = jugador.nombre_labs
+    ? jugador.nombre_labs
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : []
+  return [...aliasesLabs, jugador.nombre_pokemon, jugador.nombre].filter(Boolean)
+}
+
+function buscarPosiblesCoincidencias(filasNoCruzadas, jugadoresNoCruzados) {
+  const sugerencias = []
+
+  for (const jugador of jugadoresNoCruzados) {
+    const setsJugador = obtenerCandidatosJugador(jugador)
+      .map((c) => tokenizarNombre(c))
+      .filter((tokens) => tokens.length >= 2)
+
+    if (setsJugador.length === 0) continue
+
+    const encontradas = []
+    for (const fila of filasNoCruzadas) {
+      const tokensFila = tokenizarNombre(fila.nombre)
+      if (tokensFila.length < 2) continue
+      const setFila = new Set(tokensFila)
+
+      let esCandidato = false
+      for (const tokensJ of setsJugador) {
+        const setJ = new Set(tokensJ)
+        const comunes = tokensJ.filter((t) => setFila.has(t)).length
+        const todosJEnFila = tokensJ.every((t) => setFila.has(t))
+        const todosFilaEnJ = tokensFila.every((t) => setJ.has(t))
+
+        if (
+          todosJEnFila ||
+          todosFilaEnJ ||
+          comunes >= 3 ||
+          (comunes === 2 && tokensJ[0] === tokensFila[0])
+        ) {
+          esCandidato = true
+          break
+        }
+      }
+
+      if (esCandidato) {
+        encontradas.push(`"${fila.nombre}" (#${fila.posicion})`)
+        if (encontradas.length >= 3) break
+      }
+    }
+
+    if (encontradas.length > 0) {
+      sugerencias.push({ jugador: jugador.nombre, encontradas })
+    }
+  }
+
+  return sugerencias
+}
+
 function formatearISO(year, month, day) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
@@ -102,7 +169,6 @@ function formatearISO(year, month, day) {
 function parsearRangoFecha(texto) {
   const limpio = decodificarHtml(texto).replace(/\s+/g, ' ').trim()
 
-  // Ej: "December 30, 2026–January 1, 2027"
   let m = limpio.match(
     /([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})\s*[–—-]\s*([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/
   )
@@ -117,7 +183,6 @@ function parsearRangoFecha(texto) {
     }
   }
 
-  // Ej: "October 31–November 1, 2026"
   m = limpio.match(
     /([A-Za-z]+)\s+(\d{1,2})\s*[–—-]\s*([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/
   )
@@ -134,7 +199,6 @@ function parsearRangoFecha(texto) {
     }
   }
 
-  // Ej: "May 16–17, 2026"
   m = limpio.match(/([A-Za-z]+)\s+(\d{1,2})\s*[–—-]\s*(\d{1,2}),\s*(\d{4})/)
   if (m) {
     const mes = MESES_EN[m[1].toLowerCase()]
@@ -147,7 +211,6 @@ function parsearRangoFecha(texto) {
     }
   }
 
-  // Ej: "May 16, 2026"
   m = limpio.match(/([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/)
   if (m) {
     const mes = MESES_EN[m[1].toLowerCase()]
@@ -237,19 +300,16 @@ function extraerTorneosPortada(html) {
 
     const inner = match[2]
 
-    // Nombre del torneo
     const tituloMatch =
       inner.match(/<div[^>]*class="[^"]*font-bold[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
     const nombre = limpiarTexto(tituloMatch ? tituloMatch[1] : inner)
     if (!nombre) continue
 
-    // Logo oficial del tipo de evento
     const logoMatch = inner.match(
       /<img[^>]*src="([^"]*\/web\/tournaments\/[^"]+)"[^>]*>/i
     )
     const logoUrl = logoMatch ? decodificarHtml(logoMatch[1]) : null
 
-    // Código de país desde bandera (flags/DE.png o alt="DE" / title="DE")
     const flagUrlMatch = inner.match(/\/flags\/([A-Z]{2})\.png/i)
     const altFlagMatch = inner.match(
       /<img[^>]*\b(?:alt|title)="([A-Z]{2})"[^>]*>/i
@@ -295,7 +355,6 @@ function parsearStandingsHtml(html, labsId) {
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
 
-  // Total de jugadores (si aparece en la cabecera de la página)
   let totalJugadores = null
   const totalMatch = sinScripts.match(/\b(\d{1,3}(?:,\d{3})+|\d{2,4})\s+players?\b/i)
   if (totalMatch) {
@@ -303,7 +362,6 @@ function parsearStandingsHtml(html, labsId) {
     if (Number.isFinite(n) && n > 0) totalJugadores = n
   }
 
-  // Localizar índice de la columna "Points" leyendo <thead>
   let idxPoints = -1
   const theadMatch = sinScripts.match(/<thead[^>]*>([\s\S]*?)<\/thead>/i)
   if (theadMatch) {
@@ -315,10 +373,12 @@ function parsearStandingsHtml(html, labsId) {
 
   const tbodyMatch = sinScripts.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)
   if (!tbodyMatch) {
-    return { totalJugadores, filas: [] }
+    return { totalJugadores, filasHtml: 0, maxPosHtml: 0, filas: [] }
   }
 
   const filas = []
+  let filasHtml = 0
+  let maxPosHtml = 0
   const trRegex = /<tr([^>]*)>([\s\S]*?)<\/tr>/gi
   let trMatch
 
@@ -332,33 +392,31 @@ function parsearStandingsHtml(html, labsId) {
 
     if (tds.length < 4) continue
 
-    // Posición
     const posTexto = limpiarTexto(tds[0])
     const posNum = Number.parseInt(posTexto.replace(/[^\d]/g, ''), 10)
     if (!Number.isFinite(posNum) || posNum <= 0) continue
 
-    // Jugador y labs_player_id
     const playerMatch = trInner.match(
       new RegExp(`<a[^>]*href="\\/${labsId}\\/player\\/(\\d+)"[^>]*>([\\s\\S]*?)<\\/a>`, 'i')
     )
     if (!playerMatch) continue
 
+    filasHtml += 1
+    if (posNum > maxPosHtml) maxPosHtml = posNum
+
     const labsPlayerId = playerMatch[1]
     const nombre = limpiarTexto(playerMatch[2])
     if (!nombre) continue
 
-    // Confirmar país ES si viene la bandera
     const flagMatch = trInner.match(/\/flags\/([A-Z]{2})\.png/i)
     if (flagMatch && flagMatch[1].toUpperCase() !== 'ES') continue
 
-    // Puntos
     let puntos = null
     if (idxPoints >= 0 && tds[idxPoints]) {
       const pTxt = limpiarTexto(tds[idxPoints])
       if (/^\d+$/.test(pTxt)) puntos = Number(pTxt)
     }
 
-    // Balance W-L-T
     let record = null
     for (const td of tds) {
       const txt = limpiarTexto(td)
@@ -369,7 +427,6 @@ function parsearStandingsHtml(html, labsId) {
       }
     }
 
-    // Mazo y sprites PNG
     let mazoSlug = null
     let mazo = null
     let mazoSprites = []
@@ -385,7 +442,6 @@ function parsearStandingsHtml(html, labsId) {
       mazoSprites = sprites.filter(Boolean)
     }
 
-    // Enlace a la decklist oficial en Limitless Labs
     const listMatch = trInner.match(
       new RegExp(`<a[^>]*href="(\\/${labsId}\\/player\\/\\d+\\/decklist)"`, 'i')
     )
@@ -407,7 +463,7 @@ function parsearStandingsHtml(html, labsId) {
     })
   }
 
-  return { totalJugadores, filas }
+  return { totalJugadores, filasHtml, maxPosHtml, filas }
 }
 
 async function sincronizarRegionales() {
@@ -436,11 +492,10 @@ async function sincronizarRegionales() {
     )
   }
 
-  // Índice de búsqueda normalizado (nombre_pokemon, nombre y nombre_labs)
+  // Índice exacto normalizado (nombre_labs con soporte de alias por comas, nombre_pokemon y nombre)
   const indiceJugadores = new Map()
   for (const j of jugadoresLocales) {
-    const candidatos = [j.nombre_labs, j.nombre_pokemon, j.nombre]
-    for (const c of candidatos) {
+    for (const c of obtenerCandidatosJugador(j)) {
       const clave = normalizarNombre(c)
       if (clave && !indiceJugadores.has(clave)) {
         indiceJugadores.set(clave, j)
@@ -473,6 +528,7 @@ async function sincronizarRegionales() {
   let escaneados = 0
   let saltados = 0
   let totalCoincidencias = 0
+  let alertaCorte512 = false
 
   for (const torneo of torneosObjetivo) {
     if (!FORZAR_REESCANEO && yaSincronizados.has(torneo.labs_id)) {
@@ -490,10 +546,14 @@ async function sincronizarRegionales() {
     try {
       const standingsUrl = `${LABS_BASE_URL}/${torneo.labs_id}/standings?c=ES`
       const standingsHtml = await fetchHtml(standingsUrl)
-      const { totalJugadores, filas } = parsearStandingsHtml(
+      const { totalJugadores, filasHtml, maxPosHtml, filas } = parsearStandingsHtml(
         standingsHtml,
         torneo.labs_id
       )
+
+      if (maxPosHtml > 0 && maxPosHtml <= 512 && (!totalJugadores || totalJugadores > 512)) {
+        alertaCorte512 = true
+      }
 
       const { data: regRow, error: errUpsertReg } = await supabase
         .from('regionales')
@@ -520,13 +580,18 @@ async function sincronizarRegionales() {
       }
 
       const resultadosMurcia = []
-      const nombresUnicos = new Set()
+      const filasNoCruzadas = []
+      const jugadoresCruzadosIds = new Set()
 
       for (const f of filas) {
         const clave = normalizarNombre(f.nombre)
         const jugador = indiceJugadores.get(clave)
-        if (!jugador || nombresUnicos.has(jugador.id)) continue
-        nombresUnicos.add(jugador.id)
+        if (!jugador) {
+          filasNoCruzadas.push(f)
+          continue
+        }
+        if (jugadoresCruzadosIds.has(jugador.id)) continue
+        jugadoresCruzadosIds.add(jugador.id)
 
         resultadosMurcia.push({
           regional_id: regRow.id,
@@ -554,7 +619,7 @@ async function sincronizarRegionales() {
       escaneados += 1
       totalCoincidencias += resultadosMurcia.length
       console.log(
-        `  -> Jugadores ES en Labs: ${filas.length} | Coincidencias Murcia: ${resultadosMurcia.length}`
+        `  -> Filas en HTML: ${filasHtml} | Posición máx. leída: #${maxPosHtml} | ES en Labs: ${filas.length} | Coincidencias Murcia: ${resultadosMurcia.length}`
       )
 
       if (resultadosMurcia.length > 0) {
@@ -567,6 +632,20 @@ async function sincronizarRegionales() {
           )
         }
       }
+
+      const jugadoresNoCruzados = jugadoresLocales.filter(
+        (j) => !jugadoresCruzadosIds.has(j.id)
+      )
+      const sugerencias = buscarPosiblesCoincidencias(
+        filasNoCruzadas,
+        jugadoresNoCruzados
+      )
+      if (sugerencias.length > 0) {
+        console.log('  [Posibles coincidencias sin cruzar - revisar para nombre_labs]:')
+        for (const s of sugerencias) {
+          console.log(`     ? ${s.jugador} -> ${s.encontradas.join(' | ')}`)
+        }
+      }
     } catch (err) {
       console.warn(
         `  [Aviso] Falló #${torneo.labs_id} ${torneo.nombre}: ${err.message}`
@@ -574,6 +653,12 @@ async function sincronizarRegionales() {
     }
 
     await esperar(1500)
+  }
+
+  if (alertaCorte512) {
+    console.warn(
+      '\n[ATENCIÓN] Algún torneo devolvió posición máxima <= 512 en el HTML inicial.'
+    )
   }
 
   console.log(
