@@ -662,4 +662,286 @@ function parsearStandingsCompleto(html, labsId) {
   let maxPosLeida = 0
   const filasEs = []
 
-  for (const
+  for (const item of jsonStandings) {
+    const posNum = Number(item.placement)
+    if (Number.isFinite(posNum) && posNum > maxPosLeida) {
+      maxPosLeida = posNum
+    }
+
+    const pais = String(item.country || '').trim().toUpperCase()
+    if (pais !== 'ES') continue
+
+    const nombre = decodificarHtml(String(item.name || '')).trim()
+    if (!nombre || !Number.isFinite(posNum) || posNum <= 0) continue
+
+    const htmlMatch =
+      mapaHtmlPorPos.get(posNum) || mapaHtmlPorNombre.get(normalizarNombre(nombre))
+
+    const rawTpId = item.tp_id ?? item.player_id
+    const labsPlayerId =
+      htmlMatch?.labs_player_id || formatearLabsPlayerId(rawTpId, padLen)
+
+    const puntos = Number.isFinite(Number(item.points))
+      ? Number(item.points)
+      : htmlMatch?.puntos ?? null
+
+    const w = Number(item.wins)
+    const l = Number(item.losses)
+    const t = Number(item.ties)
+    const record =
+      Number.isFinite(w) && Number.isFinite(l) && Number.isFinite(t)
+        ? `${w}-${l}-${t}`
+        : htmlMatch?.record ?? null
+
+    const dia2 = Boolean(Number(item.day2)) || Boolean(htmlMatch?.dia2)
+
+    const mazoSlug =
+      typeof item.deck_id === 'string' && item.deck_id.trim()
+        ? item.deck_id.trim()
+        : htmlMatch?.mazo_slug ?? null
+
+    const mazo =
+      typeof item.deck_name === 'string' && item.deck_name.trim()
+        ? decodificarHtml(item.deck_name.trim())
+        : htmlMatch?.mazo || formatearNombreMazo(mazoSlug)
+
+    const mazoSprites =
+      htmlMatch?.mazo_sprites && htmlMatch.mazo_sprites.length > 0
+        ? htmlMatch.mazo_sprites
+        : spritesDesdeIcons(item.icons)
+
+    const tieneDecklist = Boolean(Number(item.decklist))
+    const decklistUrl =
+      htmlMatch?.decklist_url ||
+      (tieneDecklist && labsPlayerId
+        ? `${LABS_BASE_URL}/${labsId}/player/${labsPlayerId}/decklist`
+        : null)
+
+    filasEs.push({
+      labs_player_id: labsPlayerId,
+      nombre,
+      posicion: posNum,
+      puntos,
+      record,
+      dia2,
+      mazo,
+      mazo_slug: mazoSlug,
+      mazo_sprites: mazoSprites,
+      decklist_url: decklistUrl,
+    })
+  }
+
+  return {
+    fuente: 'JSON embebido',
+    totalJugadores,
+    maxPosLeida,
+    filas: filasEs,
+  }
+}
+
+async function sincronizarRegionales() {
+  const hoyISO = obtenerFechaMadridISO()
+  console.log(
+    `Iniciando sincronización de regionales europeos (hoy: ${hoyISO}, temporadas: ${Array.from(
+      TEMPORADAS_OBJETIVO
+    ).join(', ')}, forzar: ${FORZAR_REESCANEO})`
+  )
+
+  const [{ data: jugadoresLocales, error: errJug }, { data: regionalesPrevios, error: errReg }] =
+    await Promise.all([
+      supabase
+        .from('jugadores')
+        .select('id, nombre, nombre_pokemon, nombre_labs')
+        .order('nombre', { ascending: true }),
+      supabase.from('regionales').select('id, labs_id, sincronizado_en'),
+    ])
+
+  if (errJug || !jugadoresLocales) {
+    throw new Error(`Error leyendo jugadores de Supabase: ${errJug?.message}`)
+  }
+  if (errReg) {
+    throw new Error(
+      `Error leyendo tabla regionales (¿ejecutaste el SQL?): ${errReg.message}`
+    )
+  }
+
+  // Índice exacto normalizado (nombre_labs con soporte de alias por comas, nombre_pokemon y nombre)
+  const indiceJugadores = new Map()
+  for (const j of jugadoresLocales) {
+    for (const c of obtenerCandidatosJugador(j)) {
+      const clave = normalizarNombre(c)
+      if (clave && !indiceJugadores.has(clave)) {
+        indiceJugadores.set(clave, j)
+      }
+    }
+  }
+
+  const yaSincronizados = new Set(
+    (regionalesPrevios || [])
+      .filter((r) => r.sincronizado_en)
+      .map((r) => r.labs_id)
+  )
+
+  console.log('Descargando índice de torneos de Limitless Labs...')
+  const portadaHtml = await fetchHtml(`${LABS_BASE_URL}/`)
+  const todosTorneos = extraerTorneosPortada(portadaHtml)
+  console.log(`Torneos detectados en portada: ${todosTorneos.length}`)
+
+  const torneosObjetivo = todosTorneos.filter((t) => {
+    if (!TEMPORADAS_OBJETIVO.has(t.temporada)) return false
+    if (!t.pais || !PAISES_EUROPA.has(t.pais)) return false
+    if (t.fecha_fin >= hoyISO) return false
+    return true
+  })
+
+  console.log(
+    `Torneos europeos finalizados en 26/27 y 25/26: ${torneosObjetivo.length}`
+  )
+
+  let escaneados = 0
+  let saltados = 0
+  let totalCoincidencias = 0
+  let alertaCorte512 = false
+
+  for (const torneo of torneosObjetivo) {
+    if (!FORZAR_REESCANEO && yaSincronizados.has(torneo.labs_id)) {
+      console.log(
+        `[Saltado - ya sincronizado] #${torneo.labs_id} ${torneo.nombre} (${torneo.temporada})`
+      )
+      saltados += 1
+      continue
+    }
+
+    console.log(
+      `\n[${torneo.temporada}] Descargando #${torneo.labs_id} ${torneo.nombre} (${torneo.pais}, ${torneo.fecha})...`
+    )
+
+    try {
+      const standingsUrl = `${LABS_BASE_URL}/${torneo.labs_id}/standings?c=ES`
+      const standingsHtml = await fetchHtml(standingsUrl)
+      const { fuente, totalJugadores, maxPosLeida, filas } =
+        parsearStandingsCompleto(standingsHtml, torneo.labs_id)
+
+      if (maxPosLeida > 0 && maxPosLeida <= 512 && (!totalJugadores || totalJugadores > 512)) {
+        alertaCorte512 = true
+      }
+
+      const { data: regRow, error: errUpsertReg } = await supabase
+        .from('regionales')
+        .upsert(
+          {
+            labs_id: torneo.labs_id,
+            nombre: torneo.nombre,
+            tipo: torneo.tipo,
+            pais: torneo.pais,
+            fecha: torneo.fecha,
+            fecha_fin: torneo.fecha_fin,
+            temporada: torneo.temporada,
+            logo_url: torneo.logo_url,
+            total_jugadores: totalJugadores,
+            sincronizado_en: new Date().toISOString(),
+          },
+          { onConflict: 'labs_id' }
+        )
+        .select('id')
+        .single()
+
+      if (errUpsertReg || !regRow) {
+        throw new Error(errUpsertReg?.message || 'No se pudo guardar el torneo.')
+      }
+
+      const resultadosMurcia = []
+      const filasNoCruzadas = []
+      const jugadoresCruzadosIds = new Set()
+
+      for (const f of filas) {
+        const clave = normalizarNombre(f.nombre)
+        const jugador = indiceJugadores.get(clave)
+        if (!jugador) {
+          filasNoCruzadas.push(f)
+          continue
+        }
+        if (jugadoresCruzadosIds.has(jugador.id)) continue
+        jugadoresCruzadosIds.add(jugador.id)
+
+        resultadosMurcia.push({
+          regional_id: regRow.id,
+          jugador_id: jugador.id,
+          labs_player_id: f.labs_player_id,
+          posicion: f.posicion,
+          puntos: f.puntos,
+          record: f.record,
+          dia2: f.dia2,
+          mazo: f.mazo,
+          mazo_slug: f.mazo_slug,
+          mazo_sprites: f.mazo_sprites,
+          decklist_url: f.decklist_url,
+        })
+      }
+
+      if (resultadosMurcia.length > 0) {
+        const { error: errRes } = await supabase
+          .from('resultados_regionales')
+          .upsert(resultadosMurcia, { onConflict: 'regional_id,jugador_id' })
+
+        if (errRes) throw new Error(errRes.message)
+      }
+
+      escaneados += 1
+      totalCoincidencias += resultadosMurcia.length
+      console.log(
+        `  -> Fuente: ${fuente} | Total en torneo: ${
+          totalJugadores ?? '?'
+        } | Posición máx.: #${maxPosLeida} | ES en Labs: ${
+          filas.length
+        } | Coincidencias Murcia: ${resultadosMurcia.length}`
+      )
+
+      if (resultadosMurcia.length > 0) {
+        for (const r of resultadosMurcia) {
+          const j = jugadoresLocales.find((x) => x.id === r.jugador_id)
+          console.log(
+            `     • #${r.posicion} ${j?.nombre || r.jugador_id} | ${
+              r.record || '—'
+            } | ${r.mazo || 'Sin mazo'}`
+          )
+        }
+      }
+
+      const jugadoresNoCruzados = jugadoresLocales.filter(
+        (j) => !jugadoresCruzadosIds.has(j.id)
+      )
+      const sugerencias = buscarPosiblesCoincidencias(
+        filasNoCruzadas,
+        jugadoresNoCruzados
+      )
+      if (sugerencias.length > 0) {
+        console.log('  [Posibles coincidencias sin cruzar - revisar para nombre_labs]:')
+        for (const s of sugerencias) {
+          console.log(`     ? ${s.jugador} -> ${s.encontradas.join(' | ')}`)
+        }
+      }
+    } catch (err) {
+      console.warn(
+        `  [Aviso] Falló #${torneo.labs_id} ${torneo.nombre}: ${err.message}`
+      )
+    }
+
+    await esperar(1500)
+  }
+
+  if (alertaCorte512) {
+    console.warn(
+      '\n[ATENCIÓN] Algún torneo devolvió posición máxima <= 512.'
+    )
+  }
+
+  console.log(
+    `\nSincronización finalizada. Escaneados: ${escaneados} | Saltados: ${saltados} | Resultados guardados: ${totalCoincidencias}`
+  )
+}
+
+sincronizarRegionales().catch((err) => {
+  console.error('Error crítico en sync-regionales:', err.message)
+  process.exit(1)
+})
