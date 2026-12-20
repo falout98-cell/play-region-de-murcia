@@ -1,15 +1,77 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { Search, Trophy, Users, Shield, ChevronLeft, ChevronRight, Info } from 'lucide-react'
-import type { Jugador } from '@/types/database'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Search,
+  Trophy,
+  Users,
+  Shield,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+} from 'lucide-react'
+import PerfilJugador from '@/components/PerfilJugador'
+import type { HistorialCP, Jugador } from '@/types/database'
 
 const TEMPORADAS = ['25/26', '26/27']
 
-export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[] }) {
+function ordenarJugadores(lista: Jugador[]) {
+  return [...lista].sort((a, b) => {
+    if (b.cp_oficiales !== a.cp_oficiales) return b.cp_oficiales - a.cp_oficiales
+    if (b.puntos_regionales !== a.puntos_regionales) {
+      return b.puntos_regionales - a.puntos_regionales
+    }
+    const rankA = a.rank_es && a.rank_es > 0 ? a.rank_es : Number.MAX_SAFE_INTEGER
+    const rankB = b.rank_es && b.rank_es > 0 ? b.rank_es : Number.MAX_SAFE_INTEGER
+    if (rankA !== rankB) return rankA - rankB
+    return a.nombre.localeCompare(b.nombre, 'es')
+  })
+}
+
+interface RankingInteractivoProps {
+  jugadores: Jugador[]
+  perfilInicialId?: string | null
+  historialInicial?: HistorialCP[]
+}
+
+export default function RankingInteractivo({
+  jugadores,
+  perfilInicialId = null,
+  historialInicial = [],
+}: RankingInteractivoProps) {
   const [temporadaIdx, setTemporadaIdx] = useState(1) // '26/27' por defecto
   const [busqueda, setBusqueda] = useState('')
   const [equipoFiltro, setEquipoFiltro] = useState<string | null>(null)
+  const [perfilActivoId, setPerfilActivoId] = useState<string | null>(perfilInicialId)
+
+  useEffect(() => {
+    function manejarPopState() {
+      const params = new URLSearchParams(window.location.search)
+      setPerfilActivoId(params.get('perfil'))
+    }
+    window.addEventListener('popstate', manejarPopState)
+    return () => window.removeEventListener('popstate', manejarPopState)
+  }, [])
+
+  function abrirPerfil(jugador: Jugador) {
+    setPerfilActivoId(jugador.id)
+    if (typeof window !== 'undefined') {
+      window.history.pushState(
+        null,
+        '',
+        `/ranking?perfil=${encodeURIComponent(jugador.id)}`
+      )
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  function cerrarPerfil() {
+    setPerfilActivoId(null)
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/ranking')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
 
   const temporadaActual = TEMPORADAS[temporadaIdx]
 
@@ -17,14 +79,39 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
     const filtradosTemp = jugadores.filter(
       (j) => !j.temporada || j.temporada === temporadaActual
     )
-    return filtradosTemp.sort((a, b) => {
-      if (b.cp_oficiales !== a.cp_oficiales) return b.cp_oficiales - a.cp_oficiales
-      return b.puntos_regionales - a.puntos_regionales
-    })
+    return ordenarJugadores(filtradosTemp)
   }, [jugadores, temporadaActual])
 
+  // Si hay un perfil abierto, calculamos su puesto real dentro de su propia temporada
+  const jugadorActivo = useMemo(() => {
+    if (!perfilActivoId) return null
+    return jugadores.find((j) => j.id === perfilActivoId) ?? null
+  }, [jugadores, perfilActivoId])
+
+  if (jugadorActivo) {
+    const tempDelJugador = jugadorActivo.temporada || '26/27'
+    const listaSuTemporada = ordenarJugadores(
+      jugadores.filter((j) => !j.temporada || j.temporada === tempDelJugador)
+    )
+    const posMurcia =
+      listaSuTemporada.findIndex((j) => j.id === jugadorActivo.id) + 1 || 1
+
+    return (
+      <PerfilJugador
+        key={jugadorActivo.id}
+        jugador={jugadorActivo}
+        posMurcia={posMurcia}
+        totalJugadoresMurcia={listaSuTemporada.length}
+        historialInicial={
+          jugadorActivo.id === perfilInicialId ? historialInicial : undefined
+        }
+        onVolver={cerrarPerfil}
+      />
+    )
+  }
+
   // Agrupación automática de Ranking de Equipos
-  const rankingEquipos = useMemo(() => {
+  const rankingEquipos = (() => {
     const mapa: Record<string, { nombre: string; miembros: number; cpTotal: number }> = {}
     for (const j of jugadoresTemporada) {
       if (!j.equipo || !j.equipo.trim()) continue
@@ -36,22 +123,20 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
       mapa[eq].cpTotal += j.cp_oficiales
     }
     return Object.values(mapa).sort((a, b) => b.cpTotal - a.cpTotal)
-  }, [jugadoresTemporada])
+  })()
 
-  const jugadoresVisibles = useMemo(() => {
-    return jugadoresTemporada.filter((j) => {
-      if (equipoFiltro && j.equipo?.trim() !== equipoFiltro) return false
-      const q = busqueda.toLowerCase().trim()
-      if (!q) return true
-      return (
-        j.nombre.toLowerCase().includes(q) ||
-        (j.nombre_pokemon && j.nombre_pokemon.toLowerCase().includes(q)) ||
-        j.player_id.toLowerCase().includes(q) ||
-        (j.municipio && j.municipio.toLowerCase().includes(q)) ||
-        (j.equipo && j.equipo.toLowerCase().includes(q))
-      )
-    })
-  }, [jugadoresTemporada, busqueda, equipoFiltro])
+  const jugadoresVisibles = jugadoresTemporada.filter((j) => {
+    if (equipoFiltro && j.equipo?.trim() !== equipoFiltro) return false
+    const q = busqueda.toLowerCase().trim()
+    if (!q) return true
+    return (
+      j.nombre.toLowerCase().includes(q) ||
+      (j.nombre_pokemon && j.nombre_pokemon.toLowerCase().includes(q)) ||
+      j.player_id.toLowerCase().includes(q) ||
+      (j.municipio && j.municipio.toLowerCase().includes(q)) ||
+      (j.equipo && j.equipo.toLowerCase().includes(q))
+    )
+  })
 
   return (
     <div className="space-y-6">
@@ -69,6 +154,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
           </span>
           <div className="inline-flex items-center rounded-xl border border-slate-800 bg-[#0F1522] p-1">
             <button
+              type="button"
               onClick={() => setTemporadaIdx((i) => Math.max(0, i - 1))}
               disabled={temporadaIdx === 0}
               className="rounded-lg p-1 text-slate-400 hover:text-white disabled:opacity-30"
@@ -79,7 +165,10 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
               {temporadaActual}
             </span>
             <button
-              onClick={() => setTemporadaIdx((i) => Math.min(TEMPORADAS.length - 1, i + 1))}
+              type="button"
+              onClick={() =>
+                setTemporadaIdx((i) => Math.min(TEMPORADAS.length - 1, i + 1))
+              }
               disabled={temporadaIdx === TEMPORADAS.length - 1}
               className="rounded-lg p-1 text-slate-400 hover:text-white disabled:opacity-30"
             >
@@ -93,7 +182,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
       <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
         <Info className="h-4 w-4 shrink-0 text-amber-400" />
         <span>
-          Clasificación regional de jugadores Masters que compiten habitualmente en tiendas de la Región de Murcia.
+          Clasificación regional de jugadores Masters que compiten habitualmente en tiendas de la Región de Murcia. Pulsa sobre cualquier jugador para ver su perfil y evolución.
         </span>
       </div>
 
@@ -107,6 +196,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
             </div>
             {equipoFiltro && (
               <button
+                type="button"
                 onClick={() => setEquipoFiltro(null)}
                 className="text-xs font-semibold text-amber-400 hover:text-amber-300"
               >
@@ -115,7 +205,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {rankingEquipos.map((eq, idx) => {
               const pos = idx + 1
               const seleccionado = equipoFiltro === eq.nombre
@@ -130,6 +220,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
 
               return (
                 <button
+                  type="button"
                   key={eq.nombre}
                   onClick={() => setEquipoFiltro(seleccionado ? null : eq.nombre)}
                   className={`relative flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
@@ -144,11 +235,11 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                     {pos}
                   </span>
 
-                  <div className="ml-4 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-800/60 bg-gradient-to-br from-red-900/70 to-slate-900 text-sm font-black text-amber-400">
+                  <div className="ml-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-800/60 bg-gradient-to-br from-red-900/70 to-slate-900 text-sm font-black text-amber-400">
                     {eq.nombre.slice(0, 2).toUpperCase()}
                   </div>
 
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-white">{eq.nombre}</p>
                     <p className="text-[11px] text-slate-400">
                       {eq.miembros} {eq.miembros === 1 ? 'jugador' : 'jugadores'}
@@ -179,7 +270,10 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
 
         <div className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0F1522] px-4 py-2.5 text-xs font-bold text-slate-300">
           <Users className="h-4 w-4 text-amber-400" />
-          <span>{jugadoresVisibles.length} jugadores</span>
+          <span>
+            {jugadoresVisibles.length}{' '}
+            {jugadoresVisibles.length === 1 ? 'jugador' : 'jugadores'}
+          </span>
         </div>
       </div>
 
@@ -187,7 +281,8 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
       <div className="space-y-2">
         {jugadoresVisibles.length > 0 ? (
           jugadoresVisibles.map((jugador) => {
-            const posReal = jugadoresTemporada.findIndex((x) => x.id === jugador.id) + 1
+            const posReal =
+              jugadoresTemporada.findIndex((x) => x.id === jugador.id) + 1
             const rankStyle =
               posReal === 1
                 ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
@@ -198,9 +293,11 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                 : 'border-slate-800 bg-slate-900 text-slate-400'
 
             return (
-              <div
+              <button
+                type="button"
                 key={jugador.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 hover:border-red-900/60 transition-colors"
+                onClick={() => abrirPerfil(jugador)}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 text-left hover:border-amber-500/40 hover:bg-[#131B2E] transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <span
@@ -211,7 +308,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-bold text-white sm:text-base">
+                      <p className="truncate text-sm font-bold text-white group-hover:text-amber-200 transition-colors sm:text-base">
                         {jugador.nombre}
                       </p>
                       {jugador.municipio && (
@@ -219,10 +316,22 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                           {jugador.municipio}
                         </span>
                       )}
+                      {jugador.rank_es && jugador.rank_es > 0 && (
+                        <span className="hidden sm:inline-block rounded border border-sky-500/30 bg-sky-950/50 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                          ES #{jugador.rank_es}
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 sm:hidden">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 sm:hidden">
                       {jugador.municipio && (
-                        <span className="text-[11px] text-slate-500">{jugador.municipio}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {jugador.municipio}
+                        </span>
+                      )}
+                      {jugador.rank_es && jugador.rank_es > 0 && (
+                        <span className="rounded border border-sky-500/30 bg-sky-950/50 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                          ES #{jugador.rank_es}
+                        </span>
                       )}
                       {jugador.equipo && (
                         <span className="inline-flex items-center gap-1 rounded border border-red-900/50 bg-red-950/50 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
@@ -234,7 +343,7 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0">
+                <div className="flex items-center gap-3 shrink-0 sm:gap-4">
                   {jugador.equipo && (
                     <span className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/50 px-2.5 py-1 text-xs font-bold text-red-300">
                       <Shield className="h-3.5 w-3.5 text-amber-400" />
@@ -246,12 +355,16 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                     <div className="flex items-baseline justify-end gap-2">
                       <span className="text-lg font-black text-white">
                         {jugador.cp_oficiales}
-                        <span className="ml-0.5 text-[10px] font-bold text-slate-400">CP</span>
+                        <span className="ml-0.5 text-[10px] font-bold text-slate-400">
+                          CP
+                        </span>
                       </span>
                       {jugador.puntos_regionales > 0 && (
                         <span className="text-xs font-semibold text-slate-400">
                           {jugador.puntos_regionales}
-                          <span className="ml-0.5 text-[10px] text-slate-500">PP</span>
+                          <span className="ml-0.5 text-[10px] text-slate-500">
+                            PP
+                          </span>
                         </span>
                       )}
                     </div>
@@ -261,8 +374,10 @@ export default function RankingInteractivo({ jugadores }: { jugadores: Jugador[]
                       </span>
                     )}
                   </div>
+
+                  <ChevronRight className="hidden h-4 w-4 text-slate-600 group-hover:text-amber-400 transition-colors sm:block" />
                 </div>
-              </div>
+              </button>
             )
           })
         ) : (
