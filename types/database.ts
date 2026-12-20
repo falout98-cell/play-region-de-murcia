@@ -8,8 +8,20 @@ export interface Jugador {
   division?: string | null
   cp_oficiales: number
   puntos_regionales: number
+  rank_es?: number | null
   temporada: string
   ultimo_cambio_cp: number
+  created_at: string
+}
+
+export interface HistorialCP {
+  id: string
+  jugador_id: string
+  temporada: string
+  fecha: string
+  cp: number
+  pp: number
+  rank_es: number | null
   created_at: string
 }
 

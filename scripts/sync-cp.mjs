@@ -22,6 +22,16 @@ const TEMPORADA_ACTIVA = '26/27'
 
 const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// Fecha actual en formato YYYY-MM-DD según horario de España
+function obtenerFechaMadridISO() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+}
+
 // Elimina etiquetas de país como (ESP), tildes, espacios duplicados y pasa a minúsculas
 function normalizarNombre(nombre) {
   if (!nombre) return ''
@@ -77,11 +87,12 @@ async function descargarRankingEspanaMasters() {
       if (!clave) continue
 
       if (!mapaJugadores.has(clave)) {
+        const rawRank = Number(fila.rank)
         mapaJugadores.set(clave, {
           display_name: fila.display_name,
           cp: Number(fila.primary_point_total ?? 0),
           pp: Number(fila.secondary_point_total ?? 0),
-          rank_es: Number(fila.rank ?? 0),
+          rank_es: Number.isFinite(rawRank) && rawRank > 0 ? rawRank : null,
         })
       }
     }
@@ -97,13 +108,16 @@ async function descargarRankingEspanaMasters() {
 }
 
 async function sincronizarCP() {
-  console.log('Descargando clasificación Masters de España desde Play! Pokémon...')
+  const fechaHoy = obtenerFechaMadridISO()
+  console.log(`Iniciando sincronización (${fechaHoy}, temporada ${TEMPORADA_ACTIVA})...`)
   const rankingEspana = await descargarRankingEspanaMasters()
   console.log(`Total de jugadores Masters obtenidos en España: ${rankingEspana.size}`)
 
   const { data: jugadoresLocales, error } = await supabase
     .from('jugadores')
-    .select('id, player_id, nombre, nombre_pokemon, temporada, cp_oficiales, puntos_regionales')
+    .select(
+      'id, player_id, nombre, nombre_pokemon, temporada, cp_oficiales, puntos_regionales, rank_es'
+    )
     .order('nombre', { ascending: true })
 
   if (error || !jugadoresLocales) {
@@ -117,6 +131,7 @@ async function sincronizarCP() {
   let encontrados = 0
   let actualizados = 0
   const noEncontrados = []
+  const snapshots = []
 
   for (const jugador of jugadoresActivos) {
     const nombreOficial = (jugador.nombre_pokemon || jugador.nombre || '').trim()
@@ -129,13 +144,25 @@ async function sincronizarCP() {
     }
 
     encontrados += 1
+
+    snapshots.push({
+      jugador_id: jugador.id,
+      temporada: TEMPORADA_ACTIVA,
+      fecha: fechaHoy,
+      cp: datoOficial.cp,
+      pp: datoOficial.pp,
+      rank_es: datoOficial.rank_es,
+    })
+
     const diferenciaCp = datoOficial.cp - (jugador.cp_oficiales ?? 0)
     const cambioPp = datoOficial.pp !== (jugador.puntos_regionales ?? 0)
+    const cambioRank = datoOficial.rank_es !== (jugador.rank_es ?? null)
 
-    if (diferenciaCp !== 0 || cambioPp) {
+    if (diferenciaCp !== 0 || cambioPp || cambioRank) {
       const payload = {
         cp_oficiales: datoOficial.cp,
         puntos_regionales: datoOficial.pp,
+        rank_es: datoOficial.rank_es,
         ...(diferenciaCp > 0 ? { ultimo_cambio_cp: diferenciaCp } : {}),
       }
 
@@ -148,12 +175,23 @@ async function sincronizarCP() {
         console.warn(`Error actualizando a ${jugador.nombre}:`, errUpdate.message)
       } else {
         actualizados += 1
+        const textoRank = datoOficial.rank_es ? `ES #${datoOficial.rank_es}` : 'ES —'
         console.log(
-          `Actualizado: ${jugador.nombre} -> ${datoOficial.cp} CP / ${datoOficial.pp} PP (${
+          `Actualizado: ${jugador.nombre} -> ${datoOficial.cp} CP / ${datoOficial.pp} PP / ${textoRank} (${
             diferenciaCp >= 0 ? `+${diferenciaCp}` : diferenciaCp
           } CP)`
         )
       }
+    }
+  }
+
+  if (snapshots.length > 0) {
+    const { error: errHist } = await supabase
+      .from('historial_cp')
+      .upsert(snapshots, { onConflict: 'jugador_id,temporada,fecha' })
+
+    if (errHist) {
+      throw new Error(`Error guardando historial_cp: ${errHist.message}`)
     }
   }
 
@@ -163,7 +201,7 @@ async function sincronizarCP() {
     )
   }
 
-  const detalle = `Revisados: ${jugadoresActivos.length} | Encontrados: ${encontrados} | Actualizados: ${actualizados}`
+  const detalle = `Revisados: ${jugadoresActivos.length} | Encontrados: ${encontrados} | Actualizados: ${actualizados} | Histórico: ${snapshots.length}`
 
   await supabase.from('estado_sincronizacion').upsert({
     id: 1,
