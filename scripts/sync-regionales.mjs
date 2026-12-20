@@ -30,6 +30,7 @@ const PAISES_EUROPA = new Set([
 ])
 
 const PARTICULAS_NOMBRE = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y'])
+const SUFIJOS_CARTA = new Set(['ex', 'gx', 'v', 'vmax', 'vstar', 'break', 'tag', 'team'])
 
 const MESES_EN = {
   january: 1, jan: 1,
@@ -102,6 +103,32 @@ function tokenizarNombre(nombre) {
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !PARTICULAS_NOMBRE.has(t))
+}
+
+function normalizarTokensCarta(texto) {
+  const limpio = decodificarHtml(String(texto || ''))
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’]s\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+
+  const crudos = limpio ? limpio.split(/\s+/).filter(Boolean) : []
+  const esEspecial = crudos.some((t) => SUFIJOS_CARTA.has(t) || t === 'mega')
+  const tokens = crudos.filter((t) => !SUFIJOS_CARTA.has(t))
+  return { tokens, esEspecial }
+}
+
+function extraerSlugsIconos(sprites) {
+  if (!Array.isArray(sprites)) return []
+  return sprites
+    .map((src) => {
+      if (typeof src !== 'string') return ''
+      const archivo = src.split('?')[0].split('/').pop() || ''
+      return archivo.replace(/\.png$/i, '').trim().toLowerCase()
+    })
+    .filter(Boolean)
 }
 
 function obtenerCandidatosJugador(jugador) {
@@ -635,7 +662,6 @@ function parsearStandingsCompleto(html, labsId) {
   const htmlData = parsearStandingsHtml(html, labsId)
   const jsonStandings = extraerStandingsDesdeScripts(html)
 
-  // Si no hay JSON embebido, usamos el parseo HTML clásico como respaldo
   if (jsonStandings.length === 0) {
     return {
       fuente: 'HTML tbody',
@@ -645,7 +671,6 @@ function parsearStandingsCompleto(html, labsId) {
     }
   }
 
-  // Mapa auxiliar con sprites y URLs exactas de los jugadores ya presentes en el HTML (Top 512)
   const mapaHtmlPorPos = new Map()
   const mapaHtmlPorNombre = new Map()
   const idsHtml = []
@@ -739,6 +764,310 @@ function parsearStandingsCompleto(html, labsId) {
   }
 }
 
+// --- EXTRACCIÓN SEMIAUTOMÁTICA DE BANNERS DE MAZO ---
+function parsearDecklistHtml(html) {
+  let pokemonList = []
+  let iconsStr = ''
+  let deckName = null
+
+  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi
+  let sm
+
+  while ((sm = scriptRegex.exec(html)) !== null) {
+    const attrs = sm[1] || ''
+    if (!/data-sveltekit-fetched/i.test(attrs)) continue
+
+    try {
+      const outer = JSON.parse(sm[2] || '{}')
+      const inner = typeof outer.body === 'string' ? JSON.parse(outer.body) : outer.body
+      const msg = inner?.message
+      if (!msg || typeof msg !== 'object') continue
+
+      if (/\/decklist\?/i.test(attrs) && Array.isArray(msg.pokemon)) {
+        pokemonList = msg.pokemon
+      } else if (/\/player\?/i.test(attrs)) {
+        if (typeof msg.icons === 'string' && msg.icons.trim()) {
+          iconsStr = msg.icons.trim()
+        }
+        if (typeof msg.deck_name === 'string' && msg.deck_name.trim()) {
+          deckName = decodificarHtml(msg.deck_name.trim())
+        }
+      }
+    } catch {
+      // Ignorar bloques fetched no JSON
+    }
+  }
+
+  // Mapa exacto SET|NUM -> URL de imagen verificada desde el HTML de la lista
+  const mapaImagenes = new Map()
+  const cardAnchorRegex =
+    /<a\b[^>]*href="https?:\/\/limitlesstcg\.com\/cards\/([^"/?#]+)\/([^"/?#]+)"[^>]*>([\s\S]*?)<\/a>/gi
+  let am
+
+  while ((am = cardAnchorRegex.exec(html)) !== null) {
+    const setCode = decodificarHtml(am[1]).trim().toUpperCase()
+    const numRaw = decodificarHtml(am[2]).trim().toUpperCase()
+    const imgMatch = am[3].match(/<img\b[^>]*src="([^"]+)"[^>]*>/i)
+    if (!imgMatch) continue
+
+    const imgUrl = decodificarHtml(imgMatch[1]).trim()
+    if (!imgUrl.includes('/tpci/')) continue
+
+    mapaImagenes.set(`${setCode}|${numRaw}`, imgUrl)
+    const sinCeros = numRaw.replace(/^0+/, '')
+    if (sinCeros) {
+      mapaImagenes.set(`${setCode}|${sinCeros}`, imgUrl)
+    }
+  }
+
+  return { pokemonList, iconsStr, deckName, mapaImagenes }
+}
+
+function resolverUrlCarta(set, number, mapaImagenes) {
+  const s = String(set || '').trim().toUpperCase()
+  const n = String(number || '').trim().toUpperCase()
+  if (!s || !n) return null
+
+  const directa =
+    mapaImagenes.get(`${s}|${n}`) ||
+    mapaImagenes.get(`${s}|${n.replace(/^0+/, '')}`)
+  if (directa) return directa
+
+  if (/^\d+$/.test(n)) {
+    return `https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/${s}/${s}_${n.padStart(
+      3,
+      '0'
+    )}_R_EN_XS.png`
+  }
+
+  return null
+}
+
+function agruparCartasPokemon(pokemonList, mapaImagenes) {
+  const porNombre = new Map()
+
+  for (const p of pokemonList) {
+    const nombre = decodificarHtml(String(p?.name || '')).trim()
+    const count = Number(p?.count || 0)
+    const imgUrl = resolverUrlCarta(p?.set, p?.number, mapaImagenes)
+    if (!nombre || !imgUrl) continue
+
+    const clave = normalizarTokensCarta(nombre).tokens.join(' ') || nombre.toLowerCase()
+    const prev = porNombre.get(clave)
+
+    if (!prev) {
+      const norm = normalizarTokensCarta(nombre)
+      porNombre.set(clave, {
+        nombre,
+        totalCount: count,
+        mejorPrintCount: count,
+        imgUrl,
+        tokens: norm.tokens,
+        esEspecial: norm.esEspecial,
+      })
+    } else {
+      prev.totalCount += count
+      if (count > prev.mejorPrintCount) {
+        prev.mejorPrintCount = count
+        prev.imgUrl = imgUrl
+      }
+    }
+  }
+
+  return Array.from(porNombre.values())
+}
+
+function elegirCartaParaIcono(iconSlug, cartas, yaUsadas) {
+  const iconTokens = normalizarTokensCarta(iconSlug.replace(/-/g, ' ')).tokens
+  if (iconTokens.length === 0) return null
+  const iconKey = iconTokens.join(' ')
+
+  let mejor = null
+  let mejorScore = -1
+
+  for (const c of cartas) {
+    if (yaUsadas.has(c.imgUrl)) continue
+
+    const setC = new Set(c.tokens)
+    const cardKey = c.tokens.join(' ')
+    const comunes = iconTokens.filter((t) => setC.has(t)).length
+    if (comunes === 0) continue
+
+    const todosIconEnCarta = iconTokens.every((t) => setC.has(t))
+    let score = 0
+
+    if (cardKey === iconKey) {
+      score = 120
+    } else if (todosIconEnCarta) {
+      score = 90
+    } else {
+      score = comunes * 30
+    }
+
+    score += c.esEspecial ? 5 : 0
+    score += Math.min(c.totalCount, 4) * 3
+
+    if (score > mejorScore) {
+      mejorScore = score
+      mejor = c
+    }
+  }
+
+  return mejorScore >= 30 ? mejor : null
+}
+
+function seleccionarCartasProtagonistas(pokemonList, icons, mapaImagenes) {
+  const cartas = agruparCartasPokemon(pokemonList, mapaImagenes)
+  if (cartas.length === 0) {
+    return { imagenUrl1: null, imagenUrl2: null, nombres: [] }
+  }
+
+  const elegidas = []
+  const yaUsadas = new Set()
+
+  if (icons.length > 0) {
+    const limite = Math.min(icons.length, 2)
+    for (const ic of icons.slice(0, limite)) {
+      const encontrada = elegirCartaParaIcono(ic, cartas, yaUsadas)
+      if (encontrada) {
+        yaUsadas.add(encontrada.imgUrl)
+        elegidas.push(encontrada)
+      }
+    }
+  }
+
+  // Respaldo solo si los iconos no dieron ninguna coincidencia
+  if (elegidas.length === 0) {
+    const ordenadas = [...cartas].sort((a, b) => {
+      if (b.esEspecial !== a.esEspecial) return Number(b.esEspecial) - Number(a.esEspecial)
+      if (b.totalCount !== a.totalCount) return b.totalCount - a.totalCount
+      return a.nombre.localeCompare(b.nombre, 'en')
+    })
+
+    for (const c of ordenadas.slice(0, icons.length === 1 ? 1 : 2)) {
+      if (!yaUsadas.has(c.imgUrl)) {
+        yaUsadas.add(c.imgUrl)
+        elegidas.push(c)
+      }
+    }
+  }
+
+  return {
+    imagenUrl1: elegidas[0]?.imgUrl || null,
+    imagenUrl2: elegidas[1]?.imgUrl || null,
+    nombres: elegidas.map((c) => c.nombre),
+  }
+}
+
+async function rellenarArtesMazos() {
+  console.log('\n=== Comprobando banners de arquetipo (mazos_arte) ===')
+
+  const [{ data: artesPrevios, error: errArtes }, { data: resultados, error: errRes }] =
+    await Promise.all([
+      supabase.from('mazos_arte').select('*'),
+      supabase
+        .from('resultados_regionales')
+        .select('mazo_slug, mazo, mazo_sprites, decklist_url')
+        .not('mazo_slug', 'is', null)
+        .not('decklist_url', 'is', null),
+    ])
+
+  if (errArtes) {
+    console.warn(
+      `[Aviso] No se pudo leer mazos_arte (¿ejecutaste el SQL?): ${errArtes.message}`
+    )
+    return
+  }
+  if (errRes || !resultados) {
+    console.warn(
+      `[Aviso] No se pudo leer resultados_regionales para banners: ${errRes?.message}`
+    )
+    return
+  }
+
+  const mapaArtes = new Map()
+  for (const a of artesPrevios || []) {
+    mapaArtes.set(a.mazo_slug, a)
+  }
+
+  // Elegir una muestra representativa por cada mazo_slug que falte
+  const pendientes = new Map()
+  for (const r of resultados) {
+    const slug = String(r.mazo_slug || '').trim()
+    if (!slug || !r.decklist_url) continue
+
+    const existente = mapaArtes.get(slug)
+    if (existente && (!existente.auto_generado || existente.imagen_url_1)) {
+      continue
+    }
+
+    if (!pendientes.has(slug)) {
+      pendientes.set(slug, {
+        mazo_slug: slug,
+        nombre: r.mazo || formatearNombreMazo(slug) || slug,
+        mazo_sprites: Array.isArray(r.mazo_sprites) ? r.mazo_sprites : [],
+        decklist_url: r.decklist_url,
+      })
+    }
+  }
+
+  if (pendientes.size === 0) {
+    console.log('Todos los arquetipos con decklist ya tienen banner guardado en caché.')
+    return
+  }
+
+  console.log(`Arquetipos nuevos por procesar: ${pendientes.size}`)
+
+  let guardados = 0
+  for (const item of pendientes.values()) {
+    try {
+      console.log(`  -> Extrayendo banner de "${item.nombre}" (${item.mazo_slug})...`)
+      const html = await fetchHtml(item.decklist_url)
+      const { pokemonList, iconsStr, deckName, mapaImagenes } = parsearDecklistHtml(html)
+
+      const iconosDesdePlayer = iconsStr
+        ? iconsStr.split(/\s+/).filter(Boolean).map((x) => x.toLowerCase())
+        : []
+      const iconosSprites = extraerSlugsIconos(item.mazo_sprites)
+      const icons = iconosDesdePlayer.length > 0 ? iconosDesdePlayer : iconosSprites
+
+      const { imagenUrl1, imagenUrl2, nombres } = seleccionarCartasProtagonistas(
+        pokemonList,
+        icons,
+        mapaImagenes
+      )
+
+      if (!imagenUrl1) {
+        console.warn(`     [Aviso] No se encontraron cartas Pokémon en ${item.decklist_url}`)
+      } else {
+        const { error: errUp } = await supabase.from('mazos_arte').upsert(
+          {
+            mazo_slug: item.mazo_slug,
+            nombre: deckName || item.nombre,
+            imagen_url_1: imagenUrl1,
+            imagen_url_2: imagenUrl2,
+            pos_1: '50% 28%',
+            pos_2: '50% 28%',
+            auto_generado: true,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'mazo_slug' }
+        )
+
+        if (errUp) throw new Error(errUp.message)
+        guardados += 1
+        console.log(`     ✓ Banner guardado: ${nombres.join(' + ')}`)
+      }
+    } catch (err) {
+      console.warn(`     [Aviso] Falló decklist de ${item.mazo_slug}: ${err.message}`)
+    }
+
+    await esperar(1500)
+  }
+
+  console.log(`Banners nuevos guardados en mazos_arte: ${guardados}/${pendientes.size}`)
+}
+
 async function sincronizarRegionales() {
   const hoyISO = obtenerFechaMadridISO()
   console.log(
@@ -765,7 +1094,6 @@ async function sincronizarRegionales() {
     )
   }
 
-  // Índice exacto normalizado (nombre_labs con soporte de alias por comas, nombre_pokemon y nombre)
   const indiceJugadores = new Map()
   for (const j of jugadoresLocales) {
     for (const c of obtenerCandidatosJugador(j)) {
@@ -931,14 +1259,15 @@ async function sincronizarRegionales() {
   }
 
   if (alertaCorte512) {
-    console.warn(
-      '\n[ATENCIÓN] Algún torneo devolvió posición máxima <= 512.'
-    )
+    console.warn('\n[ATENCIÓN] Algún torneo devolvió posición máxima <= 512.')
   }
 
   console.log(
-    `\nSincronización finalizada. Escaneados: ${escaneados} | Saltados: ${saltados} | Resultados guardados: ${totalCoincidencias}`
+    `\nTorneos procesados. Escaneados: ${escaneados} | Saltados: ${saltados} | Resultados guardados: ${totalCoincidencias}`
   )
+
+  await rellenarArtesMazos()
+  console.log('\nSincronización finalizada.')
 }
 
 sincronizarRegionales().catch((err) => {

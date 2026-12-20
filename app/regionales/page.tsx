@@ -3,6 +3,7 @@ import RegionalesInteractivo from '@/components/RegionalesInteractivo'
 import type {
   Equipo,
   Jugador,
+  MazoArte,
   Regional,
   ResultadoRegional,
 } from '@/types/database'
@@ -17,6 +18,7 @@ export default async function RegionalesPage() {
     { data: resultados },
     { data: jugadores },
     { data: equipos },
+    { data: mazosArte },
   ] = await Promise.all([
     supabase.from('regionales').select('*').order('fecha', { ascending: false }),
     supabase
@@ -25,6 +27,7 @@ export default async function RegionalesPage() {
       .order('posicion', { ascending: true }),
     supabase.from('jugadores').select('*').order('nombre', { ascending: true }),
     supabase.from('equipos').select('*').order('nombre', { ascending: true }),
+    supabase.from('mazos_arte').select('*'),
   ])
 
   return (
@@ -33,6 +36,7 @@ export default async function RegionalesPage() {
       resultados={(resultados as ResultadoRegional[]) || []}
       jugadores={(jugadores as Jugador[]) || []}
       equipos={(equipos as Equipo[]) || []}
+      mazosArte={(mazosArte as MazoArte[]) || []}
     />
   )
 }

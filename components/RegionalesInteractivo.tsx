@@ -11,9 +11,11 @@ import {
   Trophy,
   Users,
 } from 'lucide-react'
+import BannerMazo from '@/components/BannerMazo'
 import type {
   Equipo,
   Jugador,
+  MazoArte,
   Regional,
   ResultadoRegional,
 } from '@/types/database'
@@ -50,6 +52,7 @@ interface RegionalesInteractivoProps {
   resultados: ResultadoRegional[]
   jugadores: Jugador[]
   equipos: Equipo[]
+  mazosArte?: MazoArte[]
 }
 
 export default function RegionalesInteractivo({
@@ -57,6 +60,7 @@ export default function RegionalesInteractivo({
   resultados,
   jugadores,
   equipos,
+  mazosArte = [],
 }: RegionalesInteractivoProps) {
   const [temporada, setTemporada] = useState<string>('Todos')
 
@@ -76,6 +80,14 @@ export default function RegionalesInteractivo({
     return mapa
   }, [equipos])
 
+  const mapaArtes = useMemo(() => {
+    const mapa = new Map<string, MazoArte>()
+    for (const a of mazosArte) {
+      if (a.mazo_slug) mapa.set(a.mazo_slug, a)
+    }
+    return mapa
+  }, [mazosArte])
+
   const resultadosPorRegional = useMemo(() => {
     const mapa = new Map<string, ResultadoRegional[]>()
     for (const r of resultados) {
@@ -89,7 +101,6 @@ export default function RegionalesInteractivo({
     return mapa
   }, [resultados, mapaJugadores])
 
-  // Mostrar solo torneos europeos con al menos 1 jugador de la Región de Murcia
   const regionalesConParticipacion = useMemo(() => {
     return regionales
       .filter((reg) => (resultadosPorRegional.get(reg.id)?.length || 0) > 0)
@@ -284,14 +295,17 @@ export default function RegionalesInteractivo({
                       const escudo = j.equipo
                         ? mapaEscudos.get(j.equipo.trim().toLowerCase()) || null
                         : null
+                      const arte = r.mazo_slug
+                        ? mapaArtes.get(r.mazo_slug) || null
+                        : null
 
                       return (
                         <div
                           key={r.id}
-                          className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                          className="flex flex-col gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 lg:flex-row lg:items-center lg:justify-between"
                         >
                           {/* Puesto + Jugador */}
-                          <div className="flex items-center gap-3.5 min-w-0 sm:flex-1">
+                          <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
                             <div className="w-16 shrink-0 text-center">
                               <p className="text-base font-black text-sky-300 leading-none">
                                 #{r.posicion}
@@ -334,23 +348,31 @@ export default function RegionalesInteractivo({
                             </div>
                           </div>
 
-                          {/* Mazo + Sprites */}
-                          <div className="flex items-center gap-3 sm:w-56 shrink-0">
-                            {r.mazo_sprites && r.mazo_sprites.length > 0 && (
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {r.mazo_sprites.slice(0, 2).map((src, idx) => (
-                                  <img
-                                    key={`${r.id}-sp-${idx}`}
-                                    src={src}
-                                    alt={r.mazo || 'Pokémon'}
-                                    loading="lazy"
-                                    className="h-8 w-8 object-contain"
-                                  />
-                                ))}
-                              </div>
+                          {/* Banner del Mazo + Nombre / Enlace a Decklist */}
+                          <div className="flex items-center gap-3 lg:w-80 shrink-0 min-w-0">
+                            {r.decklist_url ? (
+                              <a
+                                href={r.decklist_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0 transition-transform hover:scale-[1.03]"
+                                title={`Ver lista de ${r.mazo || 'este mazo'} en Limitless Labs`}
+                              >
+                                <BannerMazo
+                                  nombre={r.mazo}
+                                  arte={arte}
+                                  sprites={r.mazo_sprites}
+                                />
+                              </a>
+                            ) : (
+                              <BannerMazo
+                                nombre={r.mazo}
+                                arte={arte}
+                                sprites={r.mazo_sprites}
+                              />
                             )}
 
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                 Mazo
                               </p>
@@ -359,7 +381,7 @@ export default function RegionalesInteractivo({
                                   href={r.decklist_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 truncate text-xs font-bold text-amber-300 hover:underline"
+                                  className="inline-flex max-w-full items-center gap-1 text-xs font-bold text-amber-300 hover:underline"
                                 >
                                   <span className="truncate">
                                     {r.mazo || 'Ver lista'}
@@ -375,8 +397,8 @@ export default function RegionalesInteractivo({
                           </div>
 
                           {/* Resultado + Ver perfil */}
-                          <div className="flex items-center justify-between gap-4 sm:justify-end shrink-0 border-t border-slate-800/70 pt-2 sm:border-t-0 sm:pt-0">
-                            <div className="text-left sm:text-right">
+                          <div className="flex items-center justify-between gap-4 lg:justify-end shrink-0 border-t border-slate-800/70 pt-2 lg:border-t-0 lg:pt-0">
+                            <div className="text-left lg:text-right">
                               <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                 Resultado
                               </p>
@@ -405,7 +427,7 @@ export default function RegionalesInteractivo({
 
       {/* Atribución */}
       <p className="pb-6 text-center text-[11px] text-slate-500">
-        Datos de clasificaciones y listas obtenidos de{' '}
+        Datos de clasificaciones, listas e imágenes de cartas obtenidos de{' '}
         <a
           href="https://labs.limitlesstcg.com/"
           target="_blank"

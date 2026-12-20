@@ -64,6 +64,17 @@ export interface ResultadoRegional {
   created_at: string
 }
 
+export interface MazoArte {
+  mazo_slug: string
+  nombre: string
+  imagen_url_1: string | null
+  imagen_url_2: string | null
+  pos_1: string
+  pos_2: string
+  auto_generado: boolean
+  updated_at: string
+}
+
 export interface SolicitudRanking {
   id: string
   created_at: string
