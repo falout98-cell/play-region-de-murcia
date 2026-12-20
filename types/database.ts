@@ -10,6 +10,7 @@ export interface Jugador {
   player_id: string
   nombre: string
   nombre_pokemon?: string | null
+  nombre_labs?: string | null
   municipio: string | null
   equipo: string | null
   division?: string | null
@@ -29,6 +30,37 @@ export interface HistorialCP {
   cp: number
   pp: number
   rank_es: number | null
+  created_at: string
+}
+
+export interface Regional {
+  id: string
+  labs_id: string
+  nombre: string
+  tipo: string
+  pais: string | null
+  fecha: string
+  fecha_fin: string | null
+  temporada: string
+  logo_url: string | null
+  total_jugadores: number | null
+  sincronizado_en: string | null
+  created_at: string
+}
+
+export interface ResultadoRegional {
+  id: string
+  regional_id: string
+  jugador_id: string
+  labs_player_id: string | null
+  posicion: number
+  puntos: number | null
+  record: string | null
+  dia2: boolean
+  mazo: string | null
+  mazo_slug: string | null
+  mazo_sprites: string[]
+  decklist_url: string | null
   created_at: string
 }
 

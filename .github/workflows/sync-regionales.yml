@@ -1,0 +1,34 @@
+name: Sincronizar Regionales Europa
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      forzar_reescaneo:
+        description: 'Volver a escanear torneos ya sincronizados (útil tras añadir nuevos jugadores)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  sync-regionales:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Sincronizar regionales europeos desde Limitless Labs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FORZAR_REESCANEO: ${{ inputs.forzar_reescaneo == true && 'true' || 'false' }}
+        run: node scripts/sync-regionales.mjs

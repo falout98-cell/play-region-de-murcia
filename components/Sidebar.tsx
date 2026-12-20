@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Calendar, Trophy, ShieldCheck, Menu, X } from 'lucide-react'
+import { Calendar, Trophy, Globe, ShieldCheck, Menu, X } from 'lucide-react'
 import { useState } from 'react'
 
 const menuItems = [
   { href: '/calendario', label: 'Calendario', icon: Calendar },
   { href: '/ranking', label: 'Ranking', icon: Trophy },
+  { href: '/regionales', label: 'Regionales', icon: Globe },
 ]
 
 function PokeballMurciaIcon({ className = 'h-7 w-7' }: { className?: string }) {
