@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
+import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
 import Sidebar from '@/components/Sidebar'
 import { createClient } from '@/lib/supabase/server'
@@ -48,6 +49,7 @@ export default async function RootLayout({
           <Sidebar ultimaSync={ultimaSyncFormateada} />
           <main className="flex-1 min-w-0 px-4 py-6 sm:px-8 sm:py-8">{children}</main>
         </div>
+        <Analytics />
       </body>
     </html>
   )
