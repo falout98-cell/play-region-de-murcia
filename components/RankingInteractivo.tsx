@@ -6,12 +6,14 @@ import {
   Trophy,
   Users,
   Shield,
+  Scale,
   ChevronLeft,
   ChevronRight,
   Info,
 } from 'lucide-react'
 import PerfilJugador from '@/components/PerfilJugador'
-import type { HistorialCP, Jugador } from '@/types/database'
+import ComparadorJugadores from '@/components/ComparadorJugadores'
+import type { Equipo, HistorialCP, Jugador } from '@/types/database'
 
 const TEMPORADAS = ['23/24', '24/25', '25/26', '26/27']
 const TEMPORADA_ACTUAL = '26/27'
@@ -36,45 +38,93 @@ function ordenarJugadores(lista: Jugador[]) {
 
 interface RankingInteractivoProps {
   jugadores: Jugador[]
+  equipos?: Equipo[]
   perfilInicialId?: string | null
+  compararInicialId?: string | null
   historialInicial?: HistorialCP[]
   historialPasadas?: ResumenHistorialPasado[]
 }
 
 export default function RankingInteractivo({
   jugadores,
+  equipos = [],
   perfilInicialId = null,
+  compararInicialId = null,
   historialInicial = [],
   historialPasadas = [],
 }: RankingInteractivoProps) {
-  const [temporadaIdx, setTemporadaIdx] = useState(TEMPORADAS.length - 1) // '26/27' por defecto
+  const [temporadaIdx, setTemporadaIdx] = useState(TEMPORADAS.length - 1)
   const [busqueda, setBusqueda] = useState('')
   const [equipoFiltro, setEquipoFiltro] = useState<string | null>(null)
   const [perfilActivoId, setPerfilActivoId] = useState<string | null>(perfilInicialId)
+  const [compararActivoId, setCompararActivoId] = useState<string | null>(
+    compararInicialId
+  )
 
   useEffect(() => {
     function manejarPopState() {
       const params = new URLSearchParams(window.location.search)
       setPerfilActivoId(params.get('perfil'))
+      setCompararActivoId(params.get('comparar'))
     }
     window.addEventListener('popstate', manejarPopState)
     return () => window.removeEventListener('popstate', manejarPopState)
   }, [])
 
-  function abrirPerfil(jugador: Jugador) {
-    setPerfilActivoId(jugador.id)
+  const mapaEscudos = useMemo(() => {
+    const mapa = new Map<string, string>()
+    for (const eq of equipos) {
+      if (eq.escudo_url) {
+        mapa.set(eq.nombre.trim().toLowerCase(), eq.escudo_url)
+      }
+    }
+    return mapa
+  }, [equipos])
+
+  function obtenerEscudo(nombreEquipo: string | null) {
+    if (!nombreEquipo) return null
+    return mapaEscudos.get(nombreEquipo.trim().toLowerCase()) || null
+  }
+
+  function elegirRivalPorDefecto(jugadorId: string) {
+    const actualOrdenado = ordenarJugadores(
+      jugadores.filter((j) => !j.temporada || j.temporada === TEMPORADA_ACTUAL)
+    )
+    const rival =
+      actualOrdenado.find((j) => j.id !== jugadorId) ||
+      jugadores.find((j) => j.id !== jugadorId)
+    return rival ? rival.id : jugadorId
+  }
+
+  function abrirPerfil(jugadorId: string) {
+    setPerfilActivoId(jugadorId)
+    setCompararActivoId(null)
     if (typeof window !== 'undefined') {
       window.history.pushState(
         null,
         '',
-        `/ranking?perfil=${encodeURIComponent(jugador.id)}`
+        `/ranking?perfil=${encodeURIComponent(jugadorId)}`
       )
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }
 
-  function cerrarPerfil() {
+  function abrirComparador(idA: string, idB: string) {
+    setPerfilActivoId(idA)
+    setCompararActivoId(idB)
+    if (typeof window !== 'undefined') {
+      window.history.pushState(
+        null,
+        '',
+        `/ranking?perfil=${encodeURIComponent(idA)}&comparar=${encodeURIComponent(idB)}`
+      )
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  function cerrarTodo() {
     setPerfilActivoId(null)
+    setCompararActivoId(null)
     if (typeof window !== 'undefined') {
       window.history.pushState(null, '', '/ranking')
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -91,7 +141,6 @@ export default function RankingInteractivo({
       return ordenarJugadores(filtradosTemp)
     }
 
-    // Para temporadas pasadas, conservamos el último cierre de cada jugador en historial_cp
     const cierrePorJugador = new Map<string, ResumenHistorialPasado>()
     for (const h of historialPasadas) {
       if (h.temporada !== temporadaActual) continue
@@ -126,6 +175,23 @@ export default function RankingInteractivo({
     return jugadores.find((j) => j.id === perfilActivoId) ?? null
   }, [jugadores, perfilActivoId])
 
+  // VISTA COMPARADOR
+  if (jugadorActivo && compararActivoId && jugadores.length >= 2) {
+    return (
+      <ComparadorJugadores
+        jugadores={jugadores}
+        equipos={equipos}
+        historialPasadas={historialPasadas}
+        jugadorAId={jugadorActivo.id}
+        jugadorBId={compararActivoId}
+        onCambiarJugadores={(a, b) => abrirComparador(a, b)}
+        onVolverPerfil={(id) => abrirPerfil(id)}
+        onVolverRanking={cerrarTodo}
+      />
+    )
+  }
+
+  // VISTA PERFIL
   if (jugadorActivo) {
     const tempDelJugador = jugadorActivo.temporada || TEMPORADA_ACTUAL
     const listaSuTemporada = ordenarJugadores(
@@ -138,12 +204,22 @@ export default function RankingInteractivo({
       <PerfilJugador
         key={jugadorActivo.id}
         jugador={jugadorActivo}
+        escudoUrl={obtenerEscudo(jugadorActivo.equipo)}
         posMurcia={posMurcia}
         totalJugadoresMurcia={listaSuTemporada.length}
         historialInicial={
           jugadorActivo.id === perfilInicialId ? historialInicial : undefined
         }
-        onVolver={cerrarPerfil}
+        onVolver={cerrarTodo}
+        onComparar={
+          jugadores.length >= 2
+            ? () =>
+                abrirComparador(
+                  jugadorActivo.id,
+                  elegirRivalPorDefecto(jugadorActivo.id)
+                )
+            : undefined
+        }
       />
     )
   }
@@ -249,6 +325,7 @@ export default function RankingInteractivo({
             {rankingEquipos.map((eq, idx) => {
               const pos = idx + 1
               const seleccionado = equipoFiltro === eq.nombre
+              const escudoEq = obtenerEscudo(eq.nombre)
               const badgeColor =
                 pos === 1
                   ? 'bg-amber-400 text-slate-950'
@@ -270,14 +347,25 @@ export default function RankingInteractivo({
                   }`}
                 >
                   <span
-                    className={`absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded text-[10px] font-black ${badgeColor}`}
+                    className={`absolute left-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded text-[10px] font-black ${badgeColor}`}
                   >
                     {pos}
                   </span>
 
-                  <div className="ml-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-800/60 bg-gradient-to-br from-red-900/70 to-slate-900 text-sm font-black text-amber-400">
-                    {eq.nombre.slice(0, 2).toUpperCase()}
-                  </div>
+                  {escudoEq ? (
+                    <div className="ml-3 flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-[#0B1120] p-1.5 overflow-hidden">
+                      <img
+                        src={escudoEq}
+                        alt={eq.nombre}
+                        crossOrigin="anonymous"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="ml-3 flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-red-800/60 bg-gradient-to-br from-red-900/70 to-slate-900 text-sm font-black text-amber-400">
+                      {eq.nombre.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
 
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-white">{eq.nombre}</p>
@@ -295,7 +383,7 @@ export default function RankingInteractivo({
         </section>
       )}
 
-      {/* Buscador + Contador de jugadores */}
+      {/* Buscador + Botón Comparar + Contador de jugadores */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -307,6 +395,19 @@ export default function RankingInteractivo({
             className="w-full rounded-xl border border-slate-800 bg-[#0F1522] py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-amber-500/50 focus:outline-none"
           />
         </div>
+
+        {jugadoresTemporada.length >= 2 && (
+          <button
+            type="button"
+            onClick={() =>
+              abrirComparador(jugadoresTemporada[0].id, jugadoresTemporada[1].id)
+            }
+            className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25 transition-colors"
+          >
+            <Scale className="h-4 w-4" />
+            <span>Comparar</span>
+          </button>
+        )}
 
         <div className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0F1522] px-4 py-2.5 text-xs font-bold text-slate-300">
           <Users className="h-4 w-4 text-amber-400" />
@@ -323,6 +424,7 @@ export default function RankingInteractivo({
           jugadoresVisibles.map((jugador) => {
             const posReal =
               jugadoresTemporada.findIndex((x) => x.id === jugador.id) + 1
+            const escudoJugador = obtenerEscudo(jugador.equipo)
             const rankStyle =
               posReal === 1
                 ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
@@ -336,7 +438,7 @@ export default function RankingInteractivo({
               <button
                 type="button"
                 key={jugador.id}
-                onClick={() => abrirPerfil(jugador)}
+                onClick={() => abrirPerfil(jugador.id)}
                 className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0F1522] px-4 py-3 text-left hover:border-amber-500/40 hover:bg-[#131B2E] transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -375,7 +477,16 @@ export default function RankingInteractivo({
                       )}
                       {jugador.equipo && (
                         <span className="inline-flex items-center gap-1 rounded border border-red-900/50 bg-red-950/50 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
-                          <Shield className="h-2.5 w-2.5 text-amber-400" />
+                          {escudoJugador ? (
+                            <img
+                              src={escudoJugador}
+                              alt={jugador.equipo}
+                              crossOrigin="anonymous"
+                              className="h-3 w-3 rounded-xs object-contain"
+                            />
+                          ) : (
+                            <Shield className="h-2.5 w-2.5 text-amber-400" />
+                          )}
                           {jugador.equipo}
                         </span>
                       )}
@@ -386,7 +497,16 @@ export default function RankingInteractivo({
                 <div className="flex items-center gap-3 shrink-0 sm:gap-4">
                   {jugador.equipo && (
                     <span className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/50 px-2.5 py-1 text-xs font-bold text-red-300">
-                      <Shield className="h-3.5 w-3.5 text-amber-400" />
+                      {escudoJugador ? (
+                        <img
+                          src={escudoJugador}
+                          alt={jugador.equipo}
+                          crossOrigin="anonymous"
+                          className="h-4 w-4 rounded-xs object-contain"
+                        />
+                      ) : (
+                        <Shield className="h-3.5 w-3.5 text-amber-400" />
+                      )}
                       {jugador.equipo}
                     </span>
                   )}

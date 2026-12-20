@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   MapPin,
+  Scale,
   Share2,
   Shield,
   TrendingUp,
@@ -98,18 +99,22 @@ function agruparPorMes(registros: HistorialCP[], modoTodos: boolean): PuntoMensu
 
 interface PerfilJugadorProps {
   jugador: Jugador
+  escudoUrl?: string | null
   posMurcia: number
   totalJugadoresMurcia: number
   historialInicial?: HistorialCP[]
   onVolver: () => void
+  onComparar?: () => void
 }
 
 export default function PerfilJugador({
   jugador,
+  escudoUrl = null,
   posMurcia,
   totalJugadoresMurcia,
   historialInicial,
   onVolver,
+  onComparar,
 }: PerfilJugadorProps) {
   const supabase = useMemo(() => createClient(), [])
   const temporadaJugador = jugador.temporada || '26/27'
@@ -118,7 +123,9 @@ export default function PerfilJugador({
   const [cargandoHistorial, setCargandoHistorial] = useState(
     historialInicial === undefined
   )
-  const [temporadaSeleccionada, setTemporadaSeleccionada] = useState<string>(temporadaJugador)
+  const [temporadaSeleccionada, setTemporadaSeleccionada] = useState<string>(
+    temporadaJugador
+  )
   const [mesActivoIdx, setMesActivoIdx] = useState<number | null>(null)
   const [copiado, setCopiado] = useState(false)
   const [generandoTarjeta, setGenerandoTarjeta] = useState(false)
@@ -205,7 +212,13 @@ export default function PerfilJugador({
     }
 
     return { mejorRankEs, mejorCpTemporada, sumaCp, sumaPp }
-  }, [historial, jugador.cp_oficiales, jugador.puntos_regionales, jugador.rank_es, temporadaJugador])
+  }, [
+    historial,
+    jugador.cp_oficiales,
+    jugador.puntos_regionales,
+    jugador.rank_es,
+    temporadaJugador,
+  ])
 
   const mayorSubidaMensual = useMemo(() => {
     let max: { delta: number; etiqueta: string } | null = null
@@ -248,7 +261,6 @@ export default function PerfilJugador({
   const puntoDestacado =
     idxDestacado >= 0 ? puntosMensuales[idxDestacado] : null
 
-  // Iniciales para el escudo circular
   const baseIniciales = (jugador.equipo || jugador.nombre || 'PM').trim()
   const partesNombre = baseIniciales.split(/\s+/).filter(Boolean)
   const iniciales =
@@ -277,6 +289,7 @@ export default function PerfilJugador({
     return {
       nombre: jugador.nombre,
       equipo: jugador.equipo,
+      escudoUrl,
       municipio: jugador.municipio,
       temporadaLabel: temporadaSeleccionada,
       posMurcia,
@@ -357,7 +370,9 @@ export default function PerfilJugador({
       }
 
       descargarBlob(blob, nombreArchivo)
-      setAvisoTarjeta('Tu navegador no permite compartir archivos directo; tarjeta descargada.')
+      setAvisoTarjeta(
+        'Tu navegador no permite compartir archivos directo; tarjeta descargada.'
+      )
       setTimeout(() => setAvisoTarjeta(null), 3200)
     } catch {
       setAvisoTarjeta('Error al compartir la tarjeta.')
@@ -402,7 +417,7 @@ export default function PerfilJugador({
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      {/* Barra superior: Volver + Acciones de compartir */}
+      {/* Barra superior: Volver + Comparar + Compartir */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
@@ -414,6 +429,17 @@ export default function PerfilJugador({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onComparar && (
+            <button
+              type="button"
+              onClick={onComparar}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-300 hover:bg-sky-500/25 transition-colors"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              Comparar
+            </button>
+          )}
+
           <button
             type="button"
             onClick={copiarEnlace}
@@ -468,8 +494,17 @@ export default function PerfilJugador({
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           {/* Identidad */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-2 border-amber-400/70 bg-gradient-to-br from-red-900 to-slate-950 text-2xl font-black text-amber-300 shadow-lg sm:h-24 sm:w-24">
-              {iniciales}
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-2 border-amber-400/70 bg-[#0B1120] p-2.5 shadow-lg overflow-hidden sm:h-24 sm:w-24">
+              {escudoUrl ? (
+                <img
+                  src={escudoUrl}
+                  alt={jugador.equipo || jugador.nombre}
+                  crossOrigin="anonymous"
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <span className="text-2xl font-black text-amber-300">{iniciales}</span>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -480,7 +515,16 @@ export default function PerfilJugador({
               <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                 {jugador.equipo && (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-800/60 bg-red-950/60 px-2.5 py-1 text-red-200">
-                    <Shield className="h-3.5 w-3.5 text-amber-400" />
+                    {escudoUrl ? (
+                      <img
+                        src={escudoUrl}
+                        alt={jugador.equipo}
+                        crossOrigin="anonymous"
+                        className="h-4 w-4 rounded-sm object-contain"
+                      />
+                    ) : (
+                      <Shield className="h-3.5 w-3.5 text-amber-400" />
+                    )}
                     {jugador.equipo}
                   </span>
                 )}
@@ -610,7 +654,7 @@ export default function PerfilJugador({
         </div>
       </section>
 
-      {/* PROGRESO DE CP (Tarjetas mensuales + Gráfica SVG interactiva) */}
+      {/* PROGRESO DE CP */}
       <section className="rounded-2xl border border-slate-800 bg-[#0F1522] p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -619,7 +663,8 @@ export default function PerfilJugador({
             </h2>
             {mayorSubidaMensual && (
               <p className="mt-0.5 text-[11px] text-emerald-400 font-semibold">
-                Mayor subida mensual: +{mayorSubidaMensual.delta} CP ({mayorSubidaMensual.etiqueta})
+                Mayor subida mensual: +{mayorSubidaMensual.delta} CP (
+                {mayorSubidaMensual.etiqueta})
               </p>
             )}
           </div>
@@ -646,7 +691,6 @@ export default function PerfilJugador({
           </div>
         ) : (
           <>
-            {/* Tarjetas por mes */}
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {puntosMensuales.map((p, idx) => {
                 const activo = idx === idxDestacado
@@ -666,7 +710,9 @@ export default function PerfilJugador({
                     </p>
                     <p className="mt-1 text-base font-black text-white">
                       {p.cp}
-                      <span className="ml-0.5 text-[10px] font-bold text-slate-400">CP</span>
+                      <span className="ml-0.5 text-[10px] font-bold text-slate-400">
+                        CP
+                      </span>
                     </p>
                     <p
                       className={`mt-0.5 text-[11px] font-bold ${
@@ -692,7 +738,6 @@ export default function PerfilJugador({
               })}
             </div>
 
-            {/* Gráfica SVG */}
             <div className="overflow-x-auto">
               <svg
                 viewBox={`0 0 ${svgW} ${svgH}`}
@@ -711,7 +756,6 @@ export default function PerfilJugador({
                   </linearGradient>
                 </defs>
 
-                {/* Líneas guía horizontales */}
                 {[0, 1, 2, 3].map((step) => {
                   const gy = padT + (plotH / 3) * step
                   return (
