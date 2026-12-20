@@ -1,3 +1,10 @@
+export interface Equipo {
+  id: string
+  nombre: string
+  escudo_url: string | null
+  created_at: string
+}
+
 export interface Jugador {
   id: string
   player_id: string

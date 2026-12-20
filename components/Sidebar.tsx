@@ -10,6 +10,25 @@ const menuItems = [
   { href: '/ranking', label: 'Ranking', icon: Trophy },
 ]
 
+function PokeballMurciaIcon({ className = 'h-7 w-7' }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 64 64"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="32" cy="32" r="30" fill="#0F1522" />
+      <path d="M 6 32 A 26 26 0 0 1 58 32 Z" fill="#A61C31" />
+      <path d="M 6 32 A 26 26 0 0 0 58 32 Z" fill="#F59E0B" />
+      <rect x="4" y="28.5" width="56" height="7" fill="#0F1522" />
+      <circle cx="32" cy="32" r="26" fill="none" stroke="#0F1522" strokeWidth="4" />
+      <circle cx="32" cy="32" r="9.5" fill="#0F1522" />
+      <circle cx="32" cy="32" r="6" fill="#FEF3C7" stroke="#F59E0B" strokeWidth="1.5" />
+    </svg>
+  )
+}
+
 export default function Sidebar({ ultimaSync }: { ultimaSync?: string | null }) {
   const pathname = usePathname()
   const [movilAbierto, setMovilAbierto] = useState(false)
@@ -23,8 +42,8 @@ export default function Sidebar({ ultimaSync }: { ultimaSync?: string | null }) 
           onClick={() => setMovilAbierto(false)}
           className="flex items-center gap-3 px-2 group"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-700 to-red-950 border border-amber-500/40 shadow-lg shadow-red-950/50 group-hover:border-amber-400 transition-colors">
-            <Trophy className="h-5 w-5 text-amber-400" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-slate-900 to-[#0B0F19] border border-amber-500/40 shadow-lg shadow-red-950/40 group-hover:border-amber-400 transition-colors">
+            <PokeballMurciaIcon className="h-7 w-7" />
           </div>
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-amber-400/90">
@@ -36,11 +55,12 @@ export default function Sidebar({ ultimaSync }: { ultimaSync?: string | null }) 
           </div>
         </Link>
 
-        {/* Navegación principal (solo las 2 pestañas) */}
+        {/* Navegación principal */}
         <nav className="space-y-1.5">
           {menuItems.map((item) => {
             const Icon = item.icon
-            const activo = pathname === item.href
+            const activo =
+              pathname === item.href || pathname.startsWith(`${item.href}/`)
             return (
               <Link
                 key={item.href}
@@ -52,7 +72,9 @@ export default function Sidebar({ ultimaSync }: { ultimaSync?: string | null }) 
                     : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
                 }`}
               >
-                <Icon className={`h-4 w-4 ${activo ? 'text-amber-400' : 'text-slate-400'}`} />
+                <Icon
+                  className={`h-4 w-4 ${activo ? 'text-amber-400' : 'text-slate-400'}`}
+                />
                 <span>{item.label}</span>
               </Link>
             )
@@ -93,12 +115,15 @@ export default function Sidebar({ ultimaSync }: { ultimaSync?: string | null }) 
       {/* Barra superior solo visible en móvil */}
       <div className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-slate-800 bg-[#0B0F19]/95 px-4 backdrop-blur md:hidden">
         <Link href="/calendario" className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-800 border border-amber-500/40">
-            <Trophy className="h-4 w-4 text-amber-400" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 border border-amber-500/40">
+            <PokeballMurciaIcon className="h-6 w-6" />
           </div>
-          <span className="text-sm font-extrabold text-white">Play Región de Murcia</span>
+          <span className="text-sm font-extrabold text-white">
+            Play Región de Murcia
+          </span>
         </Link>
         <button
+          type="button"
           onClick={() => setMovilAbierto(!movilAbierto)}
           className="rounded-lg p-2 text-slate-300 hover:bg-slate-800"
           aria-label="Abrir menú"
