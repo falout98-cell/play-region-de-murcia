@@ -13,7 +13,13 @@ import {
 import PerfilJugador from '@/components/PerfilJugador'
 import type { HistorialCP, Jugador } from '@/types/database'
 
-const TEMPORADAS = ['25/26', '26/27']
+const TEMPORADAS = ['23/24', '24/25', '25/26', '26/27']
+const TEMPORADA_ACTUAL = '26/27'
+
+type ResumenHistorialPasado = Pick<
+  HistorialCP,
+  'jugador_id' | 'temporada' | 'fecha' | 'cp' | 'pp' | 'rank_es'
+>
 
 function ordenarJugadores(lista: Jugador[]) {
   return [...lista].sort((a, b) => {
@@ -32,14 +38,16 @@ interface RankingInteractivoProps {
   jugadores: Jugador[]
   perfilInicialId?: string | null
   historialInicial?: HistorialCP[]
+  historialPasadas?: ResumenHistorialPasado[]
 }
 
 export default function RankingInteractivo({
   jugadores,
   perfilInicialId = null,
   historialInicial = [],
+  historialPasadas = [],
 }: RankingInteractivoProps) {
-  const [temporadaIdx, setTemporadaIdx] = useState(1) // '26/27' por defecto
+  const [temporadaIdx, setTemporadaIdx] = useState(TEMPORADAS.length - 1) // '26/27' por defecto
   const [busqueda, setBusqueda] = useState('')
   const [equipoFiltro, setEquipoFiltro] = useState<string | null>(null)
   const [perfilActivoId, setPerfilActivoId] = useState<string | null>(perfilInicialId)
@@ -76,20 +84,50 @@ export default function RankingInteractivo({
   const temporadaActual = TEMPORADAS[temporadaIdx]
 
   const jugadoresTemporada = useMemo(() => {
-    const filtradosTemp = jugadores.filter(
-      (j) => !j.temporada || j.temporada === temporadaActual
-    )
-    return ordenarJugadores(filtradosTemp)
-  }, [jugadores, temporadaActual])
+    if (temporadaActual === TEMPORADA_ACTUAL) {
+      const filtradosTemp = jugadores.filter(
+        (j) => !j.temporada || j.temporada === TEMPORADA_ACTUAL
+      )
+      return ordenarJugadores(filtradosTemp)
+    }
 
-  // Si hay un perfil abierto, calculamos su puesto real dentro de su propia temporada
+    // Para temporadas pasadas, conservamos el último cierre de cada jugador en historial_cp
+    const cierrePorJugador = new Map<string, ResumenHistorialPasado>()
+    for (const h of historialPasadas) {
+      if (h.temporada !== temporadaActual) continue
+      const prev = cierrePorJugador.get(h.jugador_id)
+      if (!prev || h.fecha >= prev.fecha) {
+        cierrePorJugador.set(h.jugador_id, h)
+      }
+    }
+
+    const listaHistorica: Jugador[] = []
+    for (const j of jugadores) {
+      const snap = cierrePorJugador.get(j.id)
+      if (snap) {
+        listaHistorica.push({
+          ...j,
+          cp_oficiales: snap.cp,
+          puntos_regionales: snap.pp,
+          rank_es: snap.rank_es,
+          ultimo_cambio_cp: 0,
+          temporada: temporadaActual,
+        })
+      } else if (j.temporada === temporadaActual) {
+        listaHistorica.push(j)
+      }
+    }
+
+    return ordenarJugadores(listaHistorica)
+  }, [jugadores, historialPasadas, temporadaActual])
+
   const jugadorActivo = useMemo(() => {
     if (!perfilActivoId) return null
     return jugadores.find((j) => j.id === perfilActivoId) ?? null
   }, [jugadores, perfilActivoId])
 
   if (jugadorActivo) {
-    const tempDelJugador = jugadorActivo.temporada || '26/27'
+    const tempDelJugador = jugadorActivo.temporada || TEMPORADA_ACTUAL
     const listaSuTemporada = ordenarJugadores(
       jugadores.filter((j) => !j.temporada || j.temporada === tempDelJugador)
     )
@@ -182,7 +220,9 @@ export default function RankingInteractivo({
       <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200/90">
         <Info className="h-4 w-4 shrink-0 text-amber-400" />
         <span>
-          Clasificación regional de jugadores Masters que compiten habitualmente en tiendas de la Región de Murcia. Pulsa sobre cualquier jugador para ver su perfil y evolución.
+          {temporadaActual === TEMPORADA_ACTUAL
+            ? 'Clasificación regional de jugadores Masters que compiten habitualmente en tiendas de la Región de Murcia. Pulsa sobre cualquier jugador para ver su perfil y evolución.'
+            : `Histórico oficial de cierre de la temporada ${temporadaActual} para los jugadores actuales del ranking regional.`}
         </span>
       </div>
 
@@ -382,7 +422,7 @@ export default function RankingInteractivo({
           })
         ) : (
           <div className="rounded-2xl border border-slate-800 bg-[#0F1522]/60 py-12 text-center text-sm text-slate-400">
-            No hay jugadores registrados todavía en esta temporada.
+            No hay jugadores registrados todavía en la temporada {temporadaActual}.
           </div>
         )}
       </div>
